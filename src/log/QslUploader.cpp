@@ -136,14 +136,45 @@ void QslUploader::sweepSoon(int delayMs) {
     QTimer::singleShot(delayMs, this, [this] { sweep(); });
 }
 
-void QslUploader::sweep() {
+void QslUploader::sweep(const QString& only) {
     if (!db_) return;
+    if (sweepInFlight_ > 0) return;        // the running sweep carries on
+    sweepOnly_ = only;
+    sweepSent_ = 0;
+    sweepFull_ = false;
+    sweepFailed_ = false;
     for (const char* svc : {"eqsl", "qrz", "club", "hrdlog"}) {
+        if (!only.isEmpty() && only != QLatin1String(svc)) continue;
         if (!on(QLatin1String(svc))) continue;
         const auto pend = db_->pendingUploads(QLatin1String(svc), 10);
-        for (const Qso& q : pend) pushHttp(q, QLatin1String(svc));
+        if (pend.size() >= 10) sweepFull_ = true;
+        for (const Qso& q : pend)
+            pushHttp(q, QLatin1String(svc), false, true);
     }
-    if (on("lotw")) runTqslBatch();
+    if (only.isEmpty() && on("lotw")) runTqslBatch();
+}
+
+int QslUploader::pendingCount(const QString& svc) const {
+    return db_ ? db_->pendingCount(svc) : 0;
+}
+
+int QslUploader::syncService(const QString& svc) {
+    const int n = pendingCount(svc);
+    if (n == 0) {
+        emit serviceResult(svc, true, "nothing pending — all sent");
+        return 0;
+    }
+    if (!on(svc)) {
+        emit serviceResult(svc, false, "tick the box to turn this service on");
+        return n;
+    }
+    if (sweepInFlight_ > 0) {
+        emit serviceResult(svc, true, "already sending…");
+        return n;
+    }
+    emit serviceResult(svc, true, QString("sending %1 QSO(s)…").arg(n));
+    sweep(svc);
+    return n;
 }
 
 QString QslUploader::adifFor(const Qso& q, const QString& svc) const {
@@ -160,7 +191,8 @@ QString QslUploader::adifFor(const Qso& q, const QString& svc) const {
     return Adif::writeRecord(r).trimmed();
 }
 
-void QslUploader::pushHttp(const Qso& q, const QString& svc, bool replace) {
+void QslUploader::pushHttp(const Qso& q, const QString& svc, bool replace,
+                           bool fromSweep) {
     const QString adif = adifFor(q, svc);
     const qint64 id = q.id;
     QNetworkReply* rep = nullptr;
@@ -214,10 +246,11 @@ void QslUploader::pushHttp(const Qso& q, const QString& svc, bool replace) {
         rep = net_->post(req, body);
     }
     if (!rep) return;
+    if (fromSweep) { ++sweepInFlight_; ++sweepSent_; }
 
     const QString call = q.call;
     connect(rep, &QNetworkReply::finished, this,
-            [this, rep, svc, id, call, replace] {
+            [this, rep, svc, id, call, replace, fromSweep] {
         rep->deleteLater();
         const QString body = QString::fromUtf8(rep->readAll());
         bool ok = rep->error() == QNetworkReply::NoError;
@@ -247,6 +280,12 @@ void QslUploader::pushHttp(const Qso& q, const QString& svc, bool replace) {
             // club/hrdlog: HTTP success is the acknowledgment we get.
         }
         db_->setUploadState(id, svc, ok ? QChar('Y') : QChar('E'));
+        if (fromSweep) {
+            if (!ok) sweepFailed_ = true;
+            if (--sweepInFlight_ == 0 && sweepFull_ && !sweepFailed_
+                && sweepSent_ > 0)
+                QTimer::singleShot(1000, this, [this] { sweep(sweepOnly_); });
+        }
         // Every outcome is announced — accepted, duplicate, or failed —
         // GridTracker-style, so the operator sees each QSO land.
         emit serviceResult(svc, ok,

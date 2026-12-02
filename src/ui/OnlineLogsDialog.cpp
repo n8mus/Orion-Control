@@ -139,6 +139,21 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         return b;
     };
 
+    const auto syncBtn = [this, testBtn](const char* svc) {
+        auto* b = testBtn("Sync");
+        b->setToolTip("Send every QSO this service has not acknowledged\n"
+                      "(the number is how many are waiting). Stops on the\n"
+                      "first failure; the services dedupe, so a QSO they\n"
+                      "already hold just answers 'duplicate'.");
+        const QString key = QLatin1String(svc);
+        syncBtns_.insert(key, b);
+        connect(b, &QPushButton::clicked, this, [this, key] {
+            up_->syncService(key);
+            refreshPending();
+        });
+        return b;
+    };
+
     // ---- LoTW ---------------------------------------------------------
     {
         beginRow("LoTW", "lotw");
@@ -183,7 +198,8 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         pair(r, "QTH NICKNAME",
              field("eqsl/nickname", "optional", 110, false, this));
         auto* t = testBtn("Test");
-        testCol({t});
+        auto* sy = syncBtn("eqsl");
+        testCol({t, sy});
         resultLabel("eqsl");
         connect(t, &QPushButton::clicked, this,
                 [this] { up_->testEqsl(); });
@@ -205,7 +221,8 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         note->setStyleSheet("QLabel { color: #5f6e7e; font-size: 11px; }");
         r2->insertWidget(r2->count() - 1, note);
         auto* t = testBtn("Test");
-        testCol({t});
+        auto* sy = syncBtn("qrz");
+        testCol({t, sy});
         resultLabel("qrz");
         connect(t, &QPushButton::clicked, this, [this] { up_->testQrz(); });
         ++row_;
@@ -250,7 +267,8 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
              field("hrdlog/call", "your callsign", 110, false, this));
         pair(r, "UPLOAD CODE", field("hrdlog/code", "", 140, true, this));
         auto* t = testBtn("Check");
-        testCol({t});
+        auto* sy = syncBtn("hrdlog");
+        testCol({t, sy});
         resultLabel("hrdlog");
         connect(t, &QPushButton::clicked, this,
                 [this] { up_->testHrdlogNet(); });
@@ -315,7 +333,18 @@ OnlineLogsDialog::OnlineLogsDialog(QslUploader* up, QWidget* parent)
         connect(up_, &QslUploader::serviceResult, this,
                 [this](const QString& svc, bool ok, const QString& d) {
                     onResult(svc, ok, d);
+                    refreshPending();
                 });
+    refreshPending();
+}
+
+void OnlineLogsDialog::refreshPending() {
+    if (!up_) return;
+    for (auto it = syncBtns_.begin(); it != syncBtns_.end(); ++it) {
+        const int n = up_->pendingCount(it.key());
+        it.value()->setText(n > 0 ? QString("Sync (%1)").arg(n)
+                                  : QStringLiteral("Sync"));
+    }
 }
 
 QLineEdit* OnlineLogsDialog::field(const QString& key,

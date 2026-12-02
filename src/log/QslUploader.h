@@ -32,8 +32,10 @@ struct Qso;
 //   eqsl    GET  eQSL.cc/qslcard/importADIF.cfm (creds as URL params)
 //   qrz     POST logbook.qrz.com/api  KEY/ACTION=INSERT/ADIF
 //           (POTA/SIG fields stripped — the API rejects them)
-//   club    POST clublog.org/realtime.php (needs an APPLICATION api key —
-//           ClubLog issues these per program on request; blank = disabled)
+//   club    NOT automatic: ClubLog's upload APIs need an application key
+//           they would not issue. writeClubLogAdif() writes the unsent
+//           QSOs to ~/clublog-upload.adi for the operator to upload on
+//           their site, then markSent() records it.
 //   hrdlog  POST hrdlog.net/NewEntry.aspx  Callsign/Code/App/ADIFData
 // Logger mirrors (no bookkeeping, fire-and-forget like GridTracker's):
 //   hrd     TCP "ver\rdb add {F=\"v\" ...}\rexit\r"  (HRD Logbook :7826)
@@ -57,6 +59,10 @@ public:
     // or one fails. Returns what was pending when it started.
     int syncService(const QString& svc);
     int pendingCount(const QString& svc) const;
+    // Club Log by hand: every QSO not yet sent there, as an ADIF file
+    // (path returned, empty if none or unwritable; ids filled in).
+    QString writeClubLogAdif(QList<qint64>* ids);
+    int markSent(const QString& svc, const QList<qint64>& ids);
 
     // cqrlog's "auto down": pull LoTW's QSL report (since the stored
     // watermark) and mark matching QSOs confirmed. Runs by itself a

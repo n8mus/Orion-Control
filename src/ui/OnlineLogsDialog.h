@@ -35,6 +35,8 @@ private:
     int row_ = 0;
     QHash<QString, QLabel*> results_;      // svc -> result label
     QHash<QString, QPushButton*> syncBtns_; // svc -> Sync button
+    QPushButton* clubWrite_ = nullptr;      // Club Log by hand
+    QPushButton* clubMark_ = nullptr;
 };
 
 } // namespace ttc

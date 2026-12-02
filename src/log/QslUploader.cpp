@@ -115,7 +115,7 @@ void QslUploader::pushQso(qint64 id) {
     if (!db_ || id < 0) return;
     const Qso q = db_->qso(id);
     if (q.id < 0) return;
-    for (const char* svc : {"eqsl", "qrz", "club", "hrdlog"})
+    for (const char* svc : {"eqsl", "qrz", "hrdlog"})
         if (on(QLatin1String(svc))) pushHttp(q, QLatin1String(svc));
     if (on("lotw")) runTqslBatch();
     mirrorToLoggers(q);
@@ -126,7 +126,7 @@ void QslUploader::repushQso(qint64 id) {
     db_->resetUploadStates(id);
     const Qso q = db_->qso(id);
     if (q.id < 0) return;
-    for (const char* svc : {"eqsl", "qrz", "club", "hrdlog"})
+    for (const char* svc : {"eqsl", "qrz", "hrdlog"})
         if (on(QLatin1String(svc))) pushHttp(q, QLatin1String(svc), true);
     if (on("lotw")) runTqslBatch();
     mirrorToLoggers(q);
@@ -143,7 +143,7 @@ void QslUploader::sweep(const QString& only) {
     sweepSent_ = 0;
     sweepFull_ = false;
     sweepFailed_ = false;
-    for (const char* svc : {"eqsl", "qrz", "club", "hrdlog"}) {
+    for (const char* svc : {"eqsl", "qrz", "hrdlog"}) {
         if (!only.isEmpty() && only != QLatin1String(svc)) continue;
         if (!on(QLatin1String(svc))) continue;
         const auto pend = db_->pendingUploads(QLatin1String(svc), 10);
@@ -156,6 +156,31 @@ void QslUploader::sweep(const QString& only) {
 
 int QslUploader::pendingCount(const QString& svc) const {
     return db_ ? db_->pendingCount(svc) : 0;
+}
+
+QString QslUploader::writeClubLogAdif(QList<qint64>* ids) {
+    if (!db_) return QString();
+    const auto pend = db_->pendingUploads("club", 1000000);
+    if (pend.isEmpty()) return QString();
+    const QString path = QDir::homePath() + "/clublog-upload.adi";
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return QString();
+    f.write(Adif::fileHeader().toUtf8());
+    for (const Qso& q : pend) {
+        f.write((adifFor(q, "club") + "\n").toUtf8());
+        if (ids) ids->push_back(q.id);
+    }
+    f.close();
+    return path;
+}
+
+int QslUploader::markSent(const QString& svc, const QList<qint64>& ids) {
+    int n = 0;
+    if (db_)
+        for (const qint64 id : ids)
+            if (db_->setUploadState(id, svc, 'Y')) ++n;
+    return n;
 }
 
 int QslUploader::syncService(const QString& svc) {
@@ -217,23 +242,6 @@ void QslUploader::pushHttp(const Qso& q, const QString& svc, bool replace,
         QByteArray body =
             "KEY=" + enc(key) + "&ACTION=INSERT&ADIF=" + enc(adif);
         if (replace) body += "&OPTION=REPLACE";
-        rep = net_->post(req, body);
-    } else if (svc == "club") {
-        const QString mail = cfg("club/email"), pass = cfg("club/password");
-        const QString call = cfg("club/call"), api = cfg("club/apikey");
-        if (mail.isEmpty() || pass.isEmpty() || call.isEmpty()
-            || api.isEmpty())
-            return;
-        // The documented endpoint is secure.clublog.org (GridTracker posts
-        // to clublog.org and rides the redirect; go direct instead — a
-        // redirected POST can degrade to GET).
-        QNetworkRequest req(
-            QUrl("https://secure.clublog.org/realtime.php"));
-        req.setHeader(QNetworkRequest::ContentTypeHeader,
-                      "application/x-www-form-urlencoded");
-        const QByteArray body = "email=" + enc(mail)
-            + "&password=" + enc(pass) + "&callsign=" + enc(call)
-            + "&api=" + enc(api) + "&adif=" + enc(adif);
         rep = net_->post(req, body);
     } else if (svc == "hrdlog") {
         const QString call = cfg("hrdlog/call"), code = cfg("hrdlog/code");

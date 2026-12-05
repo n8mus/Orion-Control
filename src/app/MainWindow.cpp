@@ -2480,7 +2480,28 @@ MainWindow::MainWindow(QWidget* parent)
 
     // Radio state -> mode-sided passband overlay (LSB hangs below the carrier).
     connect(radio_, &RadioController::modeReported, this, [this](Rx rx, Mode m) {
-        if (rx == Rx::Sub) { subMode_ = m; return; }
+        if (rx == Rx::Sub) {
+            // The sub keeps its own mode (radio tracking off). Same
+            // two-reports debounce as the main; a change the console didn't
+            // make (the radio's own mode keys) recalls that mode's filter.
+            if (!modeKnown_[1]) {
+                modeKnown_[1] = true;
+                subMode_ = pendingSubPolledMode_ = m;
+                pushVfoB();
+                return;
+            }
+            if (m != subMode_ && m != pendingSubPolledMode_) {
+                pendingSubPolledMode_ = m;
+                return;
+            }
+            pendingSubPolledMode_ = m;
+            if (m != subMode_) {
+                subMode_ = m;
+                pushVfoB();
+                recallModeBw(Rx::Sub, m);
+            }
+            return;
+        }
         // Believe a polled mode CHANGE only when two consecutive reports
         // agree — a single torn read must not repaint the panel, restamp
         // the band register, or flip the passband overlay.
@@ -2494,8 +2515,15 @@ MainWindow::MainWindow(QWidget* parent)
             panel_->clearModeSelection();           // keep SAM as the lit mode
         else
             panel_->showMode(m);                    // sidebar mirrors the front panel
+        const bool firstMain = !modeKnown_[0];
+        modeKnown_[0] = true;
         if (m != rigMode_) {
             rigMode_ = m;
+            // Front-panel mode change: the radio no longer swaps filters
+            // with its tracking off, so recall this mode's width (not for the
+            // pseudo-modes, which own their filters, nor the start-up sync).
+            if (!firstMain && !samActive_ && !fdvMode_ && !rttyMode_)
+                recallModeBw(Rx::Main, m);
             refreshPassbandOverlay();
             refreshNotchOverlay();                  // marker side flips with sideband
             if (bandStamp_) bandStamp_->start();    // keep the stack register current
@@ -2998,26 +3026,35 @@ MainWindow::MainWindow(QWidget* parent)
     // tracks the radio's true T/R state via the metering replies.
     connect(&rigctld_, &RigctldServer::pttRequested, this,
             [this](bool on) { radio_->setPtt(on); });
+    // Reports from either receiver land in its cache; the panel shows
+    // whichever one the MAIN | SUB toggle points at.
     connect(radio_, &RadioController::agcReported, this, [this](Rx rx, char a) {
-        if (rx == Rx::Main) panel_->showAgc(a);
+        rxCtl_[rx == Rx::Main ? 0 : 1].agc = a;
+        if (rx == rxTarget_) panel_->showAgc(a);
     });
     connect(radio_, &RadioController::rfGainReported, this, [this](Rx rx, int g) {
-        if (rx == Rx::Main) panel_->showRfGain(g);
+        rxCtl_[rx == Rx::Main ? 0 : 1].gain = g;
+        if (rx == rxTarget_) panel_->showRfGain(g);
     });
     connect(radio_, &RadioController::attenReported, this, [this](Rx rx, int s) {
-        if (rx == Rx::Main) panel_->showAtten(s);
+        rxCtl_[rx == Rx::Main ? 0 : 1].atten = s;
+        if (rx == rxTarget_) panel_->showAtten(s);
     });
     connect(radio_, &RadioController::preampReported, this, [this](Rx rx, bool on) {
-        if (rx == Rx::Main) panel_->showPreamp(on);
+        rxCtl_[rx == Rx::Main ? 0 : 1].pre = on;
+        if (rx == rxTarget_) panel_->showPreamp(on);
     });
     connect(radio_, &RadioController::nrReported, this, [this](Rx rx, int l) {
-        if (rx == Rx::Main) panel_->showNr(l);
+        rxCtl_[rx == Rx::Main ? 0 : 1].nr = l;
+        if (rx == rxTarget_) panel_->showNr(l);
     });
     connect(radio_, &RadioController::nbReported, this, [this](Rx rx, int l) {
-        if (rx == Rx::Main) panel_->showNb(l);
+        rxCtl_[rx == Rx::Main ? 0 : 1].nb = l;
+        if (rx == rxTarget_) panel_->showNb(l);
     });
     connect(radio_, &RadioController::autoNotchReported, this, [this](Rx rx, int l) {
-        if (rx == Rx::Main) panel_->showAutoNotch(l);
+        rxCtl_[rx == Rx::Main ? 0 : 1].an = l;
+        if (rx == rxTarget_) panel_->showAutoNotch(l);
     });
 
     // Control surface -> radio. Sets are fire-and-forget; polling confirms.
@@ -3049,6 +3086,7 @@ MainWindow::MainWindow(QWidget* parent)
         }
         applyMode(m);
         panel_->showMode(m);
+        recallModeBw(Rx::Main, m);                 // that mode's last width
     });
 
     connect(panel_, &ControlPanel::rttyToggled, this,
@@ -3155,6 +3193,7 @@ MainWindow::MainWindow(QWidget* parent)
                 vfoBHz_ = hz;
                 pushVfoB();
                 sinceVfoBEdit_.restart();           // poll echo may still be stale
+                subPlanMode(hz);
                 statusBar()->showMessage(
                     QString("VFO B -> %1 MHz").arg(hz / 1e6, 0, 'f', 6));
             });
@@ -3175,8 +3214,8 @@ MainWindow::MainWindow(QWidget* parent)
                 radio_->setVfoAssignment(m, s, t);
                 // One-click split setup (no separate split button): the moment a
                 // click puts VFO B on TX or RX, park B above the dial — 5 kHz
-                // in voice, 1 kHz in CW. The radio's own menu copies the mode
-                // to the sub, so only the dial needs setting.
+                // in voice, 1 kHz in CW, in the main's mode (the radio's mode
+                // tracking is off, so the console copies it).
                 const bool bEngaged = (t == 'B' && prevTx != 'B')
                                    || (m == 'B' && prevRx != 'B');
                 txVfo_ = t;
@@ -3188,6 +3227,8 @@ MainWindow::MainWindow(QWidget* parent)
                     vfoBHz_ = b;
                     freqDispB_->setFrequency(b);
                     sinceVfoBEdit_.restart();
+                    if (subMode_ != rigMode_)
+                        QTimer::singleShot(120, this, [this, m = rigMode_] { setSubMode(m); });
                 }
                 applyVfoColors();
                 pushVfoB();
@@ -3212,8 +3253,9 @@ MainWindow::MainWindow(QWidget* parent)
         pushVfoB();
         freqDispB_->setFrequency(centerHz_);
         sinceVfoBEdit_.restart();
-        // Sub mode: handled by the radio itself (menu set to copy the mode;
-        // *RSM is dead on v3 firmware anyway).
+        // The VFO is freq+mode: B takes A's mode too (radio tracking is off).
+        if (subMode_ != rigMode_)
+            QTimer::singleShot(120, this, [this, m = rigMode_] { setSubMode(m); });
         statusBar()->showMessage(QString("A>B: VFO B -> %1 MHz")
                                      .arg(centerHz_ / 1e6, 0, 'f', 6));
     });
@@ -3221,8 +3263,10 @@ MainWindow::MainWindow(QWidget* parent)
         if (vfoLockA_) { statusBar()->showMessage("B>A blocked: VFO A is LOCKED"); return; }
         tuneAbsolute(vfoBHz_);
         QTimer::singleShot(120, this, [this, m = subMode_] {
+            if (m == rigMode_ && radio_->caps().dualReceiver) return;
             applyMode(m);
             panel_->showMode(m);
+            recallModeBw(Rx::Main, m);
         });
         statusBar()->showMessage(QString("B>A: VFO A -> %1 MHz")
                                      .arg(vfoBHz_ / 1e6, 0, 'f', 6));
@@ -3241,10 +3285,12 @@ MainWindow::MainWindow(QWidget* parent)
         freqDispB_->setFrequency(a);
         sinceVfoBEdit_.restart();
         tuneAbsolute(b);
-        if (mb != ma) {                              // bring B's mode to the main RX
-            QTimer::singleShot(120, this, [this, mb] {
+        if (mb != ma) {                              // the modes swap with the dials
+            QTimer::singleShot(120, this, [this, ma, mb] {
                 applyMode(mb);
                 panel_->showMode(mb);
+                recallModeBw(Rx::Main, mb);
+                setSubMode(ma);
             });
         }
         statusBar()->showMessage(QString("A<>B: %1 <-> %2 MHz")
@@ -3299,57 +3345,79 @@ MainWindow::MainWindow(QWidget* parent)
     }
     if (std::getenv("TTC_TEST_XFER"))               // headless transfer exercise
         QTimer::singleShot(3000, routing_, &RoutingPanel::swapABRequested);
+    connect(panel_, &ControlPanel::rxTargetChanged, this, [this](bool sub) {
+        rxTarget_ = sub ? Rx::Sub : Rx::Main;
+        showRxControls(rxTarget_);                   // cached values now,
+        queryRxControls(rxTarget_);                  // the radio's within ~1 s
+        statusBar()->showMessage(sub ? "Receive controls -> SUB (VFO B)"
+                                     : "Receive controls -> MAIN (VFO A)");
+    });
     connect(panel_, &ControlPanel::agcSelected, this,
-            [this](char a) { radio_->setAgc(Rx::Main, a); });
+            [this](char a) { radio_->setAgc(rxTarget_, a);
+                             rxCtl_[rxTarget_ == Rx::Main ? 0 : 1].agc = a; });
     connect(panel_, &ControlPanel::agcThresholdChanged, this, [this](int uv) {
-        radio_->setAgcThreshold(Rx::Main, uv);
-        statusBar()->showMessage(QString("AGC threshold -> %1 µV").arg(uv));
+        const Rx rx = rxTarget_;
+        radio_->setAgcThreshold(rx, uv);
+        statusBar()->showMessage(QString("%1 AGC threshold -> %2 µV")
+                                     .arg(rx == Rx::Main ? "MAIN" : "SUB").arg(uv));
         // Read back shortly: the radio quantizes, show its real value.
-        QTimer::singleShot(300, this, [this] { radio_->queryAgcThreshold(Rx::Main); });
+        QTimer::singleShot(300, this, [this, rx] { radio_->queryAgcThreshold(rx); });
     });
     connect(radio_, &RadioController::agcThresholdReported, this,
             [this](Rx rx, double uv) {
-                if (rx == Rx::Main) panel_->showAgcThreshold(uv);
+                rxCtl_[rx == Rx::Main ? 0 : 1].thr = uv;
+                if (rx == rxTarget_) panel_->showAgcThreshold(uv);
             });
     connect(panel_, &ControlPanel::agcHangChanged, this, [this](int tenths) {
-        radio_->setAgcHang(Rx::Main, tenths / 10.0);
+        const Rx rx = rxTarget_;
+        radio_->setAgcHang(rx, tenths / 10.0);
         statusBar()->showMessage(tenths == 0
-                                     ? QString("AGC hang -> off")
-                                     : QString("AGC hang -> %1 s").arg(tenths / 10.0, 0, 'f', 1));
-        QTimer::singleShot(300, this, [this] { radio_->queryAgcHang(Rx::Main); });
+                                     ? QString("%1 AGC hang -> off")
+                                           .arg(rx == Rx::Main ? "MAIN" : "SUB")
+                                     : QString("%1 AGC hang -> %2 s")
+                                           .arg(rx == Rx::Main ? "MAIN" : "SUB")
+                                           .arg(tenths / 10.0, 0, 'f', 1));
+        QTimer::singleShot(300, this, [this, rx] { radio_->queryAgcHang(rx); });
     });
     connect(radio_, &RadioController::agcHangReported, this,
             [this](Rx rx, double sec) {
-                if (rx == Rx::Main) panel_->showAgcHang(sec);
+                rxCtl_[rx == Rx::Main ? 0 : 1].hang = sec;
+                if (rx == rxTarget_) panel_->showAgcHang(sec);
             });
     connect(panel_, &ControlPanel::agcDecayChanged, this, [this](int rate) {
-        radio_->setAgcDecay(Rx::Main, rate);
-        statusBar()->showMessage(QString("AGC decay -> %1").arg(rate));
-        QTimer::singleShot(300, this, [this] { radio_->queryAgcDecay(Rx::Main); });
+        const Rx rx = rxTarget_;
+        radio_->setAgcDecay(rx, rate);
+        statusBar()->showMessage(QString("%1 AGC decay -> %2")
+                                     .arg(rx == Rx::Main ? "MAIN" : "SUB").arg(rate));
+        QTimer::singleShot(300, this, [this, rx] { radio_->queryAgcDecay(rx); });
     });
     connect(radio_, &RadioController::agcDecayReported, this,
             [this](Rx rx, int rate) {
-                if (rx == Rx::Main) panel_->showAgcDecay(rate);
+                rxCtl_[rx == Rx::Main ? 0 : 1].decay = rate;
+                if (rx == rxTarget_) panel_->showAgcDecay(rate);
             });
     connect(panel_, &ControlPanel::attenSelected, this,
-            [this](int s) { radio_->setAttenuator(Rx::Main, s); });
+            [this](int s) { radio_->setAttenuator(rxTarget_, s); });
     connect(panel_, &ControlPanel::preampToggled, this,
-            [this](bool on) { radio_->setPreamp(Rx::Main, on); });
+            [this](bool on) { radio_->setPreamp(rxTarget_, on); });
     connect(panel_, &ControlPanel::rfGainChanged, this,
-            [this](int g) { radio_->setRfGain(Rx::Main, g); });
+            [this](int g) { radio_->setRfGain(rxTarget_, g); });
     connect(panel_, &ControlPanel::nrChanged, this,
-            [this](int v) { radio_->setNoiseReduction(Rx::Main, v); });
+            [this](int v) { radio_->setNoiseReduction(rxTarget_, v); });
     connect(panel_, &ControlPanel::nbChanged, this,
-            [this](int v) { radio_->setNoiseBlanker(Rx::Main, v); });
+            [this](int v) { radio_->setNoiseBlanker(rxTarget_, v); });
     connect(panel_, &ControlPanel::autoNotchChanged, this,
-            [this](int v) { radio_->setAutoNotch(Rx::Main, v); });
+            [this](int v) { radio_->setAutoNotch(rxTarget_, v); });
     connect(radio_, &RadioController::bandwidthReported, this, [this](Rx rx, int bw) {
         if (rx == Rx::Sub) {
             if (sinceSubFilterEdit_.isValid()
                 && sinceSubFilterEdit_.elapsed() < 2000) return;  // mid/just-dragged
             if (bw != subBwHz_) { subBwHz_ = bw; pushVfoB(); }
+            learnModeBw(Rx::Sub, subMode_, bw);
             return;
         }
+        if (!samActive_ && !fdvMode_ && !rttyMode_ && !digital_)
+            learnModeBw(Rx::Main, rigMode_, bw);
         rigctld_.cacheBandwidth(bw);
         if (bw != rigBwHz_) { rigBwHz_ = bw; refreshPassbandOverlay(); bandStamp_->start(); }
     });
@@ -3358,9 +3426,10 @@ MainWindow::MainWindow(QWidget* parent)
             if (sinceSubFilterEdit_.isValid()
                 && sinceSubFilterEdit_.elapsed() < 2000) return;  // mid/just-dragged
             if (pbt != subPbtHz_) { subPbtHz_ = pbt; pushVfoB(); }
+            if (rxTarget_ == Rx::Sub) panel_->showPbt(pbt);
             return;
         }
-        panel_->showPbt(pbt);
+        if (rxTarget_ == Rx::Main) panel_->showPbt(pbt);
         if (pbt != rigPbtHz_) { rigPbtHz_ = pbt; refreshPassbandOverlay(); bandStamp_->start(); }
     });
 
@@ -3403,9 +3472,9 @@ MainWindow::MainWindow(QWidget* parent)
         statusBar()->showMessage(QString("VFO A -> %1 MHz").arg(hz / 1e6, 0, 'f', 6));
     });
     // B filter edge drags -> sub RX filter (*RSF/*RSP), decomposed with the
-    // same exact edgesFromRig inverse as A (the sub runs the main's mode).
-    // Only useful when the Orion's sub-filter tracking of the main is off —
-    // with sync on, the radio re-slaves the sub and the drag won't stick.
+    // same exact edgesFromRig inverse as A, in the SUB's own mode. Needs the
+    // Orion's sub-filter tracking off (it is, 2026-12-05) — with sync on the
+    // radio re-slaves the sub and the drag won't stick.
     sfTx_ = new QTimer(this);
     sfTx_->setInterval(40);
     connect(sfTx_, &QTimer::timeout, this, [this] {
@@ -3422,17 +3491,17 @@ MainWindow::MainWindow(QWidget* parent)
     });
     connect(pan_, &PanadapterWidget::vfoBPassbandChanged, this, [this](int lo, int hi) {
         int dWidth = (hi - lo) - (anchorSubHiHz_ - anchorSubLoHz_);
-        if (rigMode_ == Mode::AM) dWidth /= 2;      // drawn = 2x indicated in AM
+        if (subMode_ == Mode::AM) dWidth /= 2;      // drawn = 2x indicated in AM
         int dPbt;
-        switch (rigMode_) {
+        switch (subMode_) {
             case Mode::USB: dPbt = lo - anchorSubLoHz_;  break;
             case Mode::LSB: dPbt = anchorSubHiHz_ - hi;  break;
             default:
-                dPbt = pbtRfSign(rigMode_)
+                dPbt = pbtRfSign(subMode_)
                        * (((hi + lo) - (anchorSubHiHz_ + anchorSubLoHz_)) / 2);
                 break;
         }
-        pendSubBw_  = std::clamp(anchorSubBwHz_ + dWidth, 100, bwMaxFor(rigMode_));
+        pendSubBw_  = std::clamp(anchorSubBwHz_ + dWidth, 100, bwMaxFor(subMode_));
         pendSubPbt_ = std::clamp(anchorSubPbtHz_ + dPbt, -8000, 8000);
         subFilterDirty_ = true;
         sinceSubFilterEdit_.restart();
@@ -3450,6 +3519,7 @@ MainWindow::MainWindow(QWidget* parent)
         freqDispB_->setFrequency(hz);
         sinceVfoBEdit_.restart();
         pushVfoB();
+        subPlanMode(hz);
         statusBar()->showMessage(QString("VFO B -> %1 MHz%2")
                                      .arg(hz / 1e6, 0, 'f', 6)
                                      .arg(txVfo_ == 'B' ? "  (TX)" : ""));
@@ -3462,26 +3532,45 @@ MainWindow::MainWindow(QWidget* parent)
         filterDirty_ = false;
         radio_->setPbtHz(Rx::Main, 0);
         rigPbtHz_ = 0;
-        panel_->showPbt(0);
+        if (rxTarget_ == Rx::Main) panel_->showPbt(0);
         sinceFilterEdit_.invalidate();              // explicit action: refresh now
         refreshPassbandOverlay();
         statusBar()->showMessage("PBT -> 0");
     };
-    connect(panel_, &ControlPanel::pbtZeroRequested, this, zeroPbt);
-    connect(pan_, &PanadapterWidget::pbtZeroRequested, this, zeroPbt);
     // Same detent snap for VFO B (double-click a B filter edge): the sub
     // PBT drifts just like the main's when working its filter edges.
-    connect(pan_, &PanadapterWidget::vfoBPbtZeroRequested, this, [this] {
+    const auto zeroSubPbt = [this] {
         sfTx_->stop();                              // drop any stale pending PBT
         subFilterDirty_ = false;
         radio_->setPbtHz(Rx::Sub, 0);
         subPbtHz_ = 0;
+        if (rxTarget_ == Rx::Sub) panel_->showPbt(0);
         sinceSubFilterEdit_.invalidate();           // explicit action: redraw now
         pushVfoB();
         statusBar()->showMessage("VFO B PBT -> 0");
-    });
-    // Sidebar PBT slider: deliberate shifts (already coalesced in the panel).
+    };
+    // The sidebar's PBT 0 follows the MAIN | SUB toggle; the passband
+    // double-clicks say which VFO themselves.
+    connect(panel_, &ControlPanel::pbtZeroRequested, this,
+            [this, zeroPbt, zeroSubPbt] {
+                if (rxTarget_ == Rx::Sub) zeroSubPbt(); else zeroPbt();
+            });
+    connect(pan_, &PanadapterWidget::pbtZeroRequested, this, zeroPbt);
+    connect(pan_, &PanadapterWidget::vfoBPbtZeroRequested, this, zeroSubPbt);
+    // Sidebar PBT slider: deliberate shifts (already coalesced in the panel),
+    // to whichever receiver the MAIN | SUB toggle names.
     connect(panel_, &ControlPanel::pbtChanged, this, [this](int hz) {
+        if (rxTarget_ == Rx::Sub) {
+            sfTx_->stop();
+            subFilterDirty_ = false;
+            radio_->setPbtHz(Rx::Sub, hz);
+            subPbtHz_ = hz;
+            sinceSubFilterEdit_.restart();          // guard the poll echo
+            pushVfoB();
+            statusBar()->showMessage(QString("VFO B PBT -> %1%2 Hz")
+                                         .arg(hz > 0 ? "+" : "").arg(hz));
+            return;
+        }
         radio_->setPbtHz(Rx::Main, hz);
         rigPbtHz_ = hz;
         sinceFilterEdit_.invalidate();              // explicit action: redraw now
@@ -4023,14 +4112,7 @@ MainWindow::MainWindow(QWidget* parent)
         radio_->queryMode(Rx::Sub);                  // transfers carry the mode
         radio_->queryFilter(Rx::Sub);                // B's on-screen filter width
         radio_->queryFilter(Rx::Main);
-        radio_->queryAgc(Rx::Main);                  // sync the control sidebar
-        radio_->queryAgcThreshold(Rx::Main);
-        radio_->queryAgcHang(Rx::Main);
-        radio_->queryAgcDecay(Rx::Main);
-        radio_->queryRfGain(Rx::Main);
-        radio_->queryAttenuator(Rx::Main);
-        radio_->queryPreamp(Rx::Main);
-        radio_->queryDspLevels(Rx::Main);            // syncs NR/NB/AN/hw-NB sliders
+        queryRxControls(Rx::Main);                   // sync the control sidebar
         radio_->queryNotch(Rx::Main);                // syncs notch center/width/engage
         radio_->queryTxPower();                      // syncs the TX bar
         radio_->queryTxAudio();
@@ -4041,6 +4123,7 @@ MainWindow::MainWindow(QWidget* parent)
         // (Seen live: mic slider stuck at 0 against the radio's 51 because
         // the barrage ate the ?TM answer.)
         QTimer::singleShot(2500, this, [this] {
+            if (radio_->caps().dualReceiver) queryRxControls(Rx::Sub);   // fills the SUB cache
             radio_->queryAfVolume(Rx::Main);
             radio_->queryAfVolume(Rx::Sub);
             radio_->queryAudioRouting();
@@ -4080,13 +4163,13 @@ MainWindow::MainWindow(QWidget* parent)
                     const bool cwOpen = cwWin_ && cwWin_->isVisible();
                     if (cwOpen) radio_->queryCwPitch();
                     switch ((pollTick_ / 25) % 14) {
-                        case 0:  radio_->queryAgc(Rx::Main);
-                                 radio_->queryAgcThreshold(Rx::Main); break;
-                        case 9:  radio_->queryAgcHang(Rx::Main);
-                                 radio_->queryAgcDecay(Rx::Main);     break;
-                        case 1:  radio_->queryRfGain(Rx::Main);     break;
-                        case 2:  radio_->queryAttenuator(Rx::Main); break;
-                        case 3:  radio_->queryPreamp(Rx::Main);     break;
+                        case 0:  radio_->queryAgc(rxTarget_);
+                                 radio_->queryAgcThreshold(rxTarget_); break;
+                        case 9:  radio_->queryAgcHang(rxTarget_);
+                                 radio_->queryAgcDecay(rxTarget_);     break;
+                        case 1:  radio_->queryRfGain(rxTarget_);     break;
+                        case 2:  radio_->queryAttenuator(rxTarget_); break;
+                        case 3:  radio_->queryPreamp(rxTarget_);     break;
                         case 4:  radio_->queryTxPower();            break;
                         case 5:  radio_->queryVfoAssignment();      break;
                         case 6:  radio_->queryAntennaRouting();     // Orion ?KA
@@ -4536,3 +4619,33 @@ void MainWindow::setPacerInterval(double ms) {
 #endif  // HAVE_SDRPLAY
 
 } // namespace ttc
+
+// The AGC..auto-notch set of one receiver (the panel's RECEIVE controls).
+// Hardware NB and the manual notch stay main-only: the radio answers
+// ?RSNH as the main's, and the notch marker lives on the main's passband.
+void ttc::MainWindow::queryRxControls(Rx rx) {
+    radio_->queryAgc(rx);
+    radio_->queryAgcThreshold(rx);
+    radio_->queryAgcHang(rx);
+    radio_->queryAgcDecay(rx);
+    radio_->queryRfGain(rx);
+    radio_->queryAttenuator(rx);
+    radio_->queryPreamp(rx);
+    radio_->queryDspLevels(rx);                      // NR / NB / AN (+ hw NB on main)
+}
+
+// Repaint the panel from one receiver's cache (the MAIN | SUB toggle).
+void ttc::MainWindow::showRxControls(Rx rx) {
+    const RxCtl& c = rxCtl_[rx == Rx::Main ? 0 : 1];
+    if (c.agc)         panel_->showAgc(c.agc);
+    if (c.thr >= 0)    panel_->showAgcThreshold(c.thr);
+    if (c.hang >= 0)   panel_->showAgcHang(c.hang);
+    if (c.decay >= 0)  panel_->showAgcDecay(c.decay);
+    if (c.atten >= 0)  panel_->showAtten(c.atten);
+    if (c.gain >= 0)   panel_->showRfGain(c.gain);
+    if (c.pre >= 0)    panel_->showPreamp(c.pre);
+    if (c.nr >= 0)     panel_->showNr(c.nr);
+    if (c.nb >= 0)     panel_->showNb(c.nb);
+    if (c.an >= 0)     panel_->showAutoNotch(c.an);
+    panel_->showPbt(rx == Rx::Main ? rigPbtHz_ : subPbtHz_);
+}

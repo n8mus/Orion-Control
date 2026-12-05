@@ -721,6 +721,7 @@ void MainWindow::walkContestSpot(int dir) {
         freqDispB_->setFrequency(hz);
         sinceVfoBEdit_.restart();
         pushVfoB();
+        subPlanMode(hz);
         contestDeck_->setSubCall(pick->call, pick->hz);
         statusBar()->showMessage(QString("VFO B -> %1 %2 kHz")
                                      .arg(pick->call).arg(pick->hz / 1000.0, 0, 'f', 1));

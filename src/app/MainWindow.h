@@ -346,6 +346,18 @@ private:
     int  preMute_[2] = {50, 50};              // levels to restore on unmute
     uint64_t vfoBHz_ = 7000000;               // last known VFO B dial
     Mode     subMode_ = Mode::LSB;            // sub RX mode (rides with VFO B)
+    // MAIN | SUB toggle on the receive panel: which receiver the AGC..auto-
+    // notch controls drive, and each receiver's last-known values (-1 = not
+    // heard yet) so the toggle repaints the panel without a round trip.
+    Rx       rxTarget_ = Rx::Main;
+    struct RxCtl {
+        char   agc = 0;
+        double thr = -1, hang = -1;
+        int    decay = -1, atten = -1, gain = -1, pre = -1, nr = -1, nb = -1, an = -1;
+    };
+    RxCtl    rxCtl_[2];                       // [0] main, [1] sub
+    void     queryRxControls(Rx rx);          // the whole AGC..auto-notch set
+    void     showRxControls(Rx rx);           // repaint the panel from the cache
     int      subBwHz_ = 2500, subPbtHz_ = 0;  // sub RX filter (B's overlay width)
     char     txVfo_  = 'A';                   // from ?KV; 'B' = split active
     char     rxVfo_  = 'A';                   // main RX assignment (for B-engage)
@@ -548,6 +560,18 @@ private:
     // parsing as LSB got adopted and band-stamped onto CW registers
     // (live-observed on 20 m — every recall then flipped the radio to LSB).
     Mode pendingPolledMode_ = Mode::USB;
+    // Mode tracking is OFF in the radio (operator, 2026-12-05): the sub keeps
+    // its own mode and neither receiver swaps filters on a mode change, so
+    // the console does both. Per receiver: a mode report seen yet, when the
+    // mode last changed (filter learning holds off 3 s after), and the sub's
+    // poll debounce (same two-reports rule as the main's).
+    bool modeKnown_[2] = {false, false};
+    QElapsedTimer sinceModeChange_[2];
+    Mode pendingSubPolledMode_ = Mode::USB;
+    void setSubMode(Mode m);                  // *RSM + display + filter recall
+    void subPlanMode(uint64_t hz);            // VFO B tunes follow the band plan
+    void recallModeBw(Rx rx, Mode m);         // remembered width for that mode
+    void learnModeBw(Rx rx, Mode m, int bw);  // the width in use, per mode
     int  rigBwHz_  = 2400;
     int  rigPbtHz_ = 0;
 

@@ -553,6 +553,19 @@ QRN spike gate, measured on a live lightning night's own capture.
   Orion = ASCII CAT, dual RX; Omni VII = binary CAT ("omni8"
   personality). Quirks are documented where they're handled — grep
   `live-verified` / `live-found`.
+- **Orion sub receiver** (2026-12-05, live-verified): the RECEIVE box's
+  MAIN | SUB row points AGC/THR/HNG/DCY, ATTEN/PRE, RF GAIN, PBT and
+  NR/NB/AN at either receiver (`rxTarget_`, per-RX cache `rxCtl_[2]`);
+  hardware NB, notch and SAF are main-only (greyed on SUB). Assumes the
+  radio's own MODE/FILTER TRACK menus are OFF — with tracking on, *RSM
+  moves both receivers. The sub keeps its own mode (`subMode_`, set by
+  `setSubMode`, band-plan via `subPlanMode` when B tunes), and each
+  receiver remembers a bandwidth per mode family (`filter/modeBw/<main|
+  sub>/<cw|ssb|am|fm>`, defaults CW 1040 / SSB 3000) recalled on a mode
+  change. VFO B's edge drag pins by the SUB's sideband (`setBwAnchorB`)
+  — the main's anchor made a USB sub widen both ways while A sat in CW.
+  The radio's front-panel MAIN/SUB focus has NO CAT command (swept ?K
+  A-Z and every top-level query); with tracking off it does not matter.
 
 ## Hard rules
 

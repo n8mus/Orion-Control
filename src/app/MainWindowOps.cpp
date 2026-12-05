@@ -1483,7 +1483,7 @@ void MainWindow::recall60m(int chan) {
     rigBwHz_  = c.bwHz;                         // optimistic UI; poll confirms
     rigPbtHz_ = 0;
     rigctld_.cacheBandwidth(c.bwHz);
-    panel_->showPbt(0);
+    if (rxTarget_ == Rx::Main) panel_->showPbt(0);
     refreshPassbandOverlay();
     panel_->showBandStackText(QString("STACK %1").arg(c.name));
     QSettings().setValue("band/60/chan", chan);

@@ -238,6 +238,9 @@ public:
     // (zero-beat) edge, LSB the high edge; CW/AM/FM widen symmetrically.
     // Drives the plain-edge drag preview so it matches what the radio does.
     void setBwAnchor(int a);                       // -1 lock lo, +1 lock hi, 0 sym
+    // The same for VFO B's edges, from the SUB's mode (tracking off: the
+    // sub can sit in USB while the main is in CW).
+    void setBwAnchorB(int a);
     // Manual-notch marker, in display (RF-offset) space; caller maps the
     // radio's audio-Hz notch through the mode sideband. Ignored mid-drag.
     // peak = SAF flavor (green, passes the band instead of rejecting it).
@@ -385,6 +388,7 @@ private:
     int pbLoHz_ = -1200;
     int pbHiHz_ = 1200;
     int bwAnchor_ = 0;                             // see setBwAnchor
+    int bwAnchorB_ = 0;                            // see setBwAnchorB
     QVector<BandZone> zones_;                      // regulatory overlays
     bool notchOn_     = false;
     bool digiTonesOn_ = false;

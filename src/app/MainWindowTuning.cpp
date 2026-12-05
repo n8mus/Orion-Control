@@ -319,6 +319,7 @@ void MainWindow::tuneAbsolute(uint64_t f) {
             QTimer::singleShot(120, this, [this, pm] {  // trail the retune:
                 applyMode(pm);                          // the Orion drops cmds
                 panel_->showMode(pm);                   // while it's busy
+                recallModeBw(Rx::Main, pm);
             });
     }
     retuneSdrFor(f, prevDial);
@@ -515,6 +516,7 @@ void MainWindow::exitBandFrame(int reapplySpanHz) {
 void MainWindow::applyMode(Mode m) {
     radio_->setMode(Rx::Main, m);
     rigMode_ = m;
+    sinceModeChange_[0].restart();              // no filter learning mid-switch
     // Prime the poll debounce with the TARGET: steady-state polls keep
     // pendingPolledMode_ equal to the old mode, so a stale report already
     // in flight would count as "seen twice" and revert this set on the
@@ -528,11 +530,13 @@ void MainWindow::applyMode(Mode m) {
     QTimer::singleShot(400, this, [this] { radio_->queryFilter(Rx::Main); });
 }
 // VFO B's on-screen representation: dial + sub-RX filter edges + TX state.
-// Sideband placement uses the main mode — the radio is set to copy the mode
-// to the sub, and v3 firmware can't set sub mode over CAT anyway.
+// Sideband placement uses the SUB's own mode (*RSM works on v3; with the
+// radio's mode tracking off the two receivers differ).
 void MainWindow::pushVfoB() {
     int lo = 0, hi = 0;
-    edgesFromRig(rigMode_, subBwHz_, subPbtHz_, lo, hi);
+    edgesFromRig(subMode_, subBwHz_, subPbtHz_, lo, hi);
+    pan_->setBwAnchorB(subMode_ == Mode::USB ? -1      // B's edges pin by the
+                       : subMode_ == Mode::LSB ? +1 : 0);  // SUB's sideband
     const char role = txVfo_ == 'B' ? 'T' : (rxVfo_ == 'B' ? 'R' : 'N');
     pan_->setVfoB(vfoBHz_, role, lo, hi);
     refreshTuneBox();                  // split: the box follows B's TX dial
@@ -618,8 +622,85 @@ void MainWindow::sendPendingFilter() {
     rigBwHz_  = pendBwHz_;                          // optimistic; poll will confirm
     rigPbtHz_ = pendPbtHz_;
     rigctld_.cacheBandwidth(pendBwHz_);
-    panel_->showPbt(pendPbtHz_);
+    if (rxTarget_ == Rx::Main) panel_->showPbt(pendPbtHz_);
 }
 
 
 } // namespace ttc
+
+namespace ttc {
+
+namespace {
+// Filter memory per receiver and mode family: CW (upper/lower share it),
+// SSB (USB/LSB share it), AM, FM. Defaults only for CW and SSB — the
+// operator's 1040 / 3000; AM and FM are left alone until learned.
+QString modeBwKey(Rx rx, Mode m) {
+    const char* fam = (m == Mode::CWU || m == Mode::CWL) ? "cw"
+                    : (m == Mode::USB || m == Mode::LSB) ? "ssb"
+                    : m == Mode::AM ? "am" : "fm";
+    return QString("filter/modeBw/%1/%2").arg(rx == Rx::Main ? "main" : "sub", fam);
+}
+int modeBwDefault(Mode m) {
+    if (m == Mode::CWU || m == Mode::CWL) return 1040;
+    if (m == Mode::USB || m == Mode::LSB) return 3000;
+    return 0;
+}
+}  // namespace
+
+// Neither receiver recalls a per-mode filter once the radio's tracking is
+// off (live-found 2026-12-05: USB -> CW kept 3506 Hz), so the console does:
+// the width last used in that mode, after the mode switch has settled (the
+// Orion drops commands while it is busy switching).
+void MainWindow::recallModeBw(Rx rx, Mode m) {
+    if (!radio_->caps().dualReceiver) return;   // Orion only: the Omni VII keeps
+                                                // its own per-mode filters
+    const int bw = QSettings().value(modeBwKey(rx, m), modeBwDefault(m)).toInt();
+    if (bw < 100) return;
+    sinceModeChange_[rx == Rx::Main ? 0 : 1].restart();
+    QTimer::singleShot(450, this, [this, rx, m, bw] {
+        // Still that mode? (a quick second change recalls its own width)
+        if ((rx == Rx::Main ? rigMode_ : subMode_) != m) return;
+        radio_->setBandwidthHz(rx, std::clamp(bw, 100, bwMaxFor(m)));
+        QTimer::singleShot(300, this, [this, rx] { radio_->queryFilter(rx); });
+    });
+}
+
+// The width in steady use in a mode becomes that mode's memory — learned
+// from the radio's own reports, so a filter set on the front panel counts.
+// Held off 3 s after any mode change: the report then is still the OLD
+// mode's width.
+void MainWindow::learnModeBw(Rx rx, Mode m, int bw) {
+    const int i = rx == Rx::Main ? 0 : 1;
+    if (!modeKnown_[i] || bw < 100) return;
+    if (sinceModeChange_[i].isValid() && sinceModeChange_[i].elapsed() < 3000) return;
+    QSettings s;
+    const QString k = modeBwKey(rx, m);
+    if (s.value(k, -1).toInt() != bw) s.setValue(k, bw);
+}
+
+void MainWindow::setSubMode(Mode m) {
+    if (!radio_->caps().dualReceiver) return;   // the Omni VII has no sub RX
+    radio_->setMode(Rx::Sub, m);
+    const bool changed = m != subMode_;
+    subMode_ = m;
+    pendingSubPolledMode_ = m;                 // a stale poll must not revert it
+    sinceModeChange_[1].restart();
+    pushVfoB();
+    if (changed) recallModeBw(Rx::Sub, m);
+}
+
+// VFO B tunes from the console follow the band plan like VFO A's
+// (tuneAbsolute): CW window -> CWU, phone -> the band's sideband; a CWL
+// sub stays CWL in the CW window; out of band / 60 m changes nothing.
+void MainWindow::subPlanMode(uint64_t hz) {
+    if (!radio_->caps().dualReceiver) return;
+    if (!QSettings().value("tune/modeByFreq", true).toBool()) return;
+    bool known = false;
+    const Mode pm = planModeForFreq(hz, known);
+    const bool cwAlready = pm == Mode::CWU
+        && (subMode_ == Mode::CWU || subMode_ == Mode::CWL);
+    if (!known || pm == subMode_ || cwAlready) return;
+    QTimer::singleShot(120, this, [this, pm] { setSubMode(pm); });   // trail *BF
+}
+
+}  // namespace ttc

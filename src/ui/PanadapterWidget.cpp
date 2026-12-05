@@ -977,6 +977,10 @@ void PanadapterWidget::setBwAnchor(int a) {
     bwAnchor_ = a < 0 ? -1 : (a > 0 ? 1 : 0);
 }
 
+void PanadapterWidget::setBwAnchorB(int a) {
+    bwAnchorB_ = a < 0 ? -1 : (a > 0 ? 1 : 0);
+}
+
 void PanadapterWidget::setNotch(bool on, int rfOffsetHz, int widthHz, bool peak) {
     if (drag_ == Drag::Notch) return;              // never fight an active drag
     notchOn_ = on;
@@ -2389,8 +2393,8 @@ void PanadapterWidget::mousePressEvent(QMouseEvent* e) {
         if (onBLo || onBHi) {
             if (e->modifiers() & Qt::ShiftModifier)
                 drag_ = onBLo ? Drag::BLoEdge : Drag::BHiEdge;
-            else if (bwAnchor_ < 0 && onBLo) drag_ = Drag::BLoEdge;
-            else if (bwAnchor_ > 0 && onBHi) drag_ = Drag::BHiEdge;
+            else if (bwAnchorB_ < 0 && onBLo) drag_ = Drag::BLoEdge;
+            else if (bwAnchorB_ > 0 && onBHi) drag_ = Drag::BHiEdge;
             else                             drag_ = Drag::BSymEdge;
             wheelVfo_ = 'B';
             dragStartBLo_ = vfoBLo_;
@@ -2529,10 +2533,10 @@ void PanadapterWidget::mouseMoveEvent(QMouseEvent* e) {
                                           - static_cast<qint64>(centerHz_));
         const int hzB = hz - bOff;
         if (drag_ == Drag::BSymEdge) {
-            if (bwAnchor_ < 0) {
+            if (bwAnchorB_ < 0) {
                 vfoBLo_ = dragStartBLo_;
                 vfoBHi_ = std::max(hzB, dragStartBLo_ + 50);
-            } else if (bwAnchor_ > 0) {
+            } else if (bwAnchorB_ > 0) {
                 vfoBHi_ = dragStartBHi_;
                 vfoBLo_ = std::min(hzB, dragStartBHi_ - 50);
             } else {

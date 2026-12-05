@@ -44,6 +44,13 @@ const char* kTuneStyle =
     // up/down arrows, and the knob values are stepped with them.
     "QSpinBox, QDoubleSpinBox { background: #1c2430; color: #c8d4e0;"
     " selection-background-color: #3a4a5c; }"
+    "QComboBox QAbstractItemView { background: #1c2430; color: #e8eef5;"
+    " border: 1px solid #2a3644; outline: 0;"
+    " selection-background-color: #2b5c8a; selection-color: #ffffff; }"
+    "QComboBox QAbstractItemView::item { background: #1c2430; color: #e8eef5;"
+    " min-height: 20px; }"
+    "QComboBox QAbstractItemView::item:selected { background: #2b5c8a;"
+    " color: #ffffff; }"
     "QPushButton:default { border-color: #e8b04a; }"
     "QPushButton:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,"
     " QComboBox:disabled { color: #4a5868; }";

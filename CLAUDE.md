@@ -553,19 +553,22 @@ QRN spike gate, measured on a live lightning night's own capture.
   Orion = ASCII CAT, dual RX; Omni VII = binary CAT ("omni8"
   personality). Quirks are documented where they're handled — grep
   `live-verified` / `live-found`.
-- **Orion sub receiver** (2026-12-05, live-verified): the RECEIVE box's
-  MAIN | SUB row points AGC/THR/HNG/DCY, ATTEN/PRE, RF GAIN, PBT and
-  NR/NB/AN at either receiver (`rxTarget_`, per-RX cache `rxCtl_[2]`);
-  hardware NB, notch and SAF are main-only (greyed on SUB). Assumes the
-  radio's own MODE/FILTER TRACK menus are OFF — with tracking on, *RSM
-  moves both receivers. The sub keeps its own mode (`subMode_`, set by
-  `setSubMode`, band-plan via `subPlanMode` when B tunes), and each
-  receiver remembers a bandwidth per mode family (`filter/modeBw/<main|
-  sub>/<cw|ssb|am|fm>`, defaults CW 1040 / SSB 3000) recalled on a mode
-  change. VFO B's edge drag pins by the SUB's sideband (`setBwAnchorB`)
-  — the main's anchor made a USB sub widen both ways while A sat in CW.
-  The radio's front-panel MAIN/SUB focus has NO CAT command (swept ?K
-  A-Z and every top-level query); with tracking off it does not matter.
+- **Orion sub receiver** (2026-12-05, filters reverted 2026-12-09): the
+  RECEIVE box's MAIN | SUB row points AGC/THR/HNG/DCY, ATTEN/PRE, RF GAIN
+  and NR/NB/AN at either receiver (`rxTarget_`, per-RX cache `rxCtl_[2]`);
+  hardware NB, notch, SAF and the PBT box are main-only (greyed on SUB).
+  The radio's MODE/FILTER TRACK menus are ON (operator, 2026-12-09) — the
+  radio copies mode and filter to the sub, and the console never sets the
+  sub's mode or recalls widths. The 2026-12-05 tracking-off build (sub's
+  own mode, per-mode `filter/modeBw/*` memory, sub PBT on the toggle, B
+  edge anchor from the sub's mode) was pulled: its width learning filed a
+  front-panel/rigctld mode change's NEW width under the OLD mode (the main
+  mode needs two polls 5 s apart to be believed) and its recall then
+  overwrote the width just set. In git history (e32bec4) if tracking-off
+  is ever wanted again — fix that first. With tracking on and the radio's
+  front panel on SUB, the Orion ignores *RMM (main mode); keep its focus on
+  MAIN. That focus has NO CAT command (swept ?K A-Z and every top-level
+  query).
 
 ## Hard rules
 

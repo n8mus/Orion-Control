@@ -99,6 +99,7 @@ private:
     QButtonGroup* modeGroup_  = nullptr;
     QButtonGroup* agcGroup_   = nullptr;
     QWidget*      rxRow_      = nullptr;   // MAIN | SUB toggle
+    QWidget*      pbtBox_     = nullptr;   // greyed on SUB (main-only)
     QPushButton*  rxMainBtn_  = nullptr;
     QPushButton*  rxSubBtn_   = nullptr;
     bool          subTarget_  = false;

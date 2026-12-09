@@ -2480,28 +2480,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     // Radio state -> mode-sided passband overlay (LSB hangs below the carrier).
     connect(radio_, &RadioController::modeReported, this, [this](Rx rx, Mode m) {
-        if (rx == Rx::Sub) {
-            // The sub keeps its own mode (radio tracking off). Same
-            // two-reports debounce as the main; a change the console didn't
-            // make (the radio's own mode keys) recalls that mode's filter.
-            if (!modeKnown_[1]) {
-                modeKnown_[1] = true;
-                subMode_ = pendingSubPolledMode_ = m;
-                pushVfoB();
-                return;
-            }
-            if (m != subMode_ && m != pendingSubPolledMode_) {
-                pendingSubPolledMode_ = m;
-                return;
-            }
-            pendingSubPolledMode_ = m;
-            if (m != subMode_) {
-                subMode_ = m;
-                pushVfoB();
-                recallModeBw(Rx::Sub, m);
-            }
-            return;
-        }
+        if (rx == Rx::Sub) { subMode_ = m; return; }
         // Believe a polled mode CHANGE only when two consecutive reports
         // agree — a single torn read must not repaint the panel, restamp
         // the band register, or flip the passband overlay.
@@ -2515,15 +2494,8 @@ MainWindow::MainWindow(QWidget* parent)
             panel_->clearModeSelection();           // keep SAM as the lit mode
         else
             panel_->showMode(m);                    // sidebar mirrors the front panel
-        const bool firstMain = !modeKnown_[0];
-        modeKnown_[0] = true;
         if (m != rigMode_) {
             rigMode_ = m;
-            // Front-panel mode change: the radio no longer swaps filters
-            // with its tracking off, so recall this mode's width (not for the
-            // pseudo-modes, which own their filters, nor the start-up sync).
-            if (!firstMain && !samActive_ && !fdvMode_ && !rttyMode_)
-                recallModeBw(Rx::Main, m);
             refreshPassbandOverlay();
             refreshNotchOverlay();                  // marker side flips with sideband
             if (bandStamp_) bandStamp_->start();    // keep the stack register current
@@ -3086,7 +3058,6 @@ MainWindow::MainWindow(QWidget* parent)
         }
         applyMode(m);
         panel_->showMode(m);
-        recallModeBw(Rx::Main, m);                 // that mode's last width
     });
 
     connect(panel_, &ControlPanel::rttyToggled, this,
@@ -3193,7 +3164,6 @@ MainWindow::MainWindow(QWidget* parent)
                 vfoBHz_ = hz;
                 pushVfoB();
                 sinceVfoBEdit_.restart();           // poll echo may still be stale
-                subPlanMode(hz);
                 statusBar()->showMessage(
                     QString("VFO B -> %1 MHz").arg(hz / 1e6, 0, 'f', 6));
             });
@@ -3214,8 +3184,8 @@ MainWindow::MainWindow(QWidget* parent)
                 radio_->setVfoAssignment(m, s, t);
                 // One-click split setup (no separate split button): the moment a
                 // click puts VFO B on TX or RX, park B above the dial — 5 kHz
-                // in voice, 1 kHz in CW, in the main's mode (the radio's mode
-                // tracking is off, so the console copies it).
+                // in voice, 1 kHz in CW. The radio's own menu copies the mode
+                // to the sub, so only the dial needs setting.
                 const bool bEngaged = (t == 'B' && prevTx != 'B')
                                    || (m == 'B' && prevRx != 'B');
                 txVfo_ = t;
@@ -3227,8 +3197,6 @@ MainWindow::MainWindow(QWidget* parent)
                     vfoBHz_ = b;
                     freqDispB_->setFrequency(b);
                     sinceVfoBEdit_.restart();
-                    if (subMode_ != rigMode_)
-                        QTimer::singleShot(120, this, [this, m = rigMode_] { setSubMode(m); });
                 }
                 applyVfoColors();
                 pushVfoB();
@@ -3253,9 +3221,8 @@ MainWindow::MainWindow(QWidget* parent)
         pushVfoB();
         freqDispB_->setFrequency(centerHz_);
         sinceVfoBEdit_.restart();
-        // The VFO is freq+mode: B takes A's mode too (radio tracking is off).
-        if (subMode_ != rigMode_)
-            QTimer::singleShot(120, this, [this, m = rigMode_] { setSubMode(m); });
+        // Sub mode: handled by the radio itself (menu set to copy the mode;
+        // *RSM is dead on v3 firmware anyway).
         statusBar()->showMessage(QString("A>B: VFO B -> %1 MHz")
                                      .arg(centerHz_ / 1e6, 0, 'f', 6));
     });
@@ -3263,10 +3230,8 @@ MainWindow::MainWindow(QWidget* parent)
         if (vfoLockA_) { statusBar()->showMessage("B>A blocked: VFO A is LOCKED"); return; }
         tuneAbsolute(vfoBHz_);
         QTimer::singleShot(120, this, [this, m = subMode_] {
-            if (m == rigMode_ && radio_->caps().dualReceiver) return;
             applyMode(m);
             panel_->showMode(m);
-            recallModeBw(Rx::Main, m);
         });
         statusBar()->showMessage(QString("B>A: VFO A -> %1 MHz")
                                      .arg(vfoBHz_ / 1e6, 0, 'f', 6));
@@ -3285,12 +3250,10 @@ MainWindow::MainWindow(QWidget* parent)
         freqDispB_->setFrequency(a);
         sinceVfoBEdit_.restart();
         tuneAbsolute(b);
-        if (mb != ma) {                              // the modes swap with the dials
-            QTimer::singleShot(120, this, [this, ma, mb] {
+        if (mb != ma) {                              // bring B's mode to the main RX
+            QTimer::singleShot(120, this, [this, mb] {
                 applyMode(mb);
                 panel_->showMode(mb);
-                recallModeBw(Rx::Main, mb);
-                setSubMode(ma);
             });
         }
         statusBar()->showMessage(QString("A<>B: %1 <-> %2 MHz")
@@ -3413,11 +3376,8 @@ MainWindow::MainWindow(QWidget* parent)
             if (sinceSubFilterEdit_.isValid()
                 && sinceSubFilterEdit_.elapsed() < 2000) return;  // mid/just-dragged
             if (bw != subBwHz_) { subBwHz_ = bw; pushVfoB(); }
-            learnModeBw(Rx::Sub, subMode_, bw);
             return;
         }
-        if (!samActive_ && !fdvMode_ && !rttyMode_ && !digital_)
-            learnModeBw(Rx::Main, rigMode_, bw);
         rigctld_.cacheBandwidth(bw);
         if (bw != rigBwHz_) { rigBwHz_ = bw; refreshPassbandOverlay(); bandStamp_->start(); }
     });
@@ -3426,10 +3386,9 @@ MainWindow::MainWindow(QWidget* parent)
             if (sinceSubFilterEdit_.isValid()
                 && sinceSubFilterEdit_.elapsed() < 2000) return;  // mid/just-dragged
             if (pbt != subPbtHz_) { subPbtHz_ = pbt; pushVfoB(); }
-            if (rxTarget_ == Rx::Sub) panel_->showPbt(pbt);
             return;
         }
-        if (rxTarget_ == Rx::Main) panel_->showPbt(pbt);
+        panel_->showPbt(pbt);
         if (pbt != rigPbtHz_) { rigPbtHz_ = pbt; refreshPassbandOverlay(); bandStamp_->start(); }
     });
 
@@ -3472,9 +3431,9 @@ MainWindow::MainWindow(QWidget* parent)
         statusBar()->showMessage(QString("VFO A -> %1 MHz").arg(hz / 1e6, 0, 'f', 6));
     });
     // B filter edge drags -> sub RX filter (*RSF/*RSP), decomposed with the
-    // same exact edgesFromRig inverse as A, in the SUB's own mode. Needs the
-    // Orion's sub-filter tracking off (it is, 2026-12-05) — with sync on the
-    // radio re-slaves the sub and the drag won't stick.
+    // same exact edgesFromRig inverse as A (the sub runs the main's mode).
+    // Only useful when the Orion's sub-filter tracking of the main is off —
+    // with sync on, the radio re-slaves the sub and the drag won't stick.
     sfTx_ = new QTimer(this);
     sfTx_->setInterval(40);
     connect(sfTx_, &QTimer::timeout, this, [this] {
@@ -3491,17 +3450,17 @@ MainWindow::MainWindow(QWidget* parent)
     });
     connect(pan_, &PanadapterWidget::vfoBPassbandChanged, this, [this](int lo, int hi) {
         int dWidth = (hi - lo) - (anchorSubHiHz_ - anchorSubLoHz_);
-        if (subMode_ == Mode::AM) dWidth /= 2;      // drawn = 2x indicated in AM
+        if (rigMode_ == Mode::AM) dWidth /= 2;      // drawn = 2x indicated in AM
         int dPbt;
-        switch (subMode_) {
+        switch (rigMode_) {
             case Mode::USB: dPbt = lo - anchorSubLoHz_;  break;
             case Mode::LSB: dPbt = anchorSubHiHz_ - hi;  break;
             default:
-                dPbt = pbtRfSign(subMode_)
+                dPbt = pbtRfSign(rigMode_)
                        * (((hi + lo) - (anchorSubHiHz_ + anchorSubLoHz_)) / 2);
                 break;
         }
-        pendSubBw_  = std::clamp(anchorSubBwHz_ + dWidth, 100, bwMaxFor(subMode_));
+        pendSubBw_  = std::clamp(anchorSubBwHz_ + dWidth, 100, bwMaxFor(rigMode_));
         pendSubPbt_ = std::clamp(anchorSubPbtHz_ + dPbt, -8000, 8000);
         subFilterDirty_ = true;
         sinceSubFilterEdit_.restart();
@@ -3519,7 +3478,6 @@ MainWindow::MainWindow(QWidget* parent)
         freqDispB_->setFrequency(hz);
         sinceVfoBEdit_.restart();
         pushVfoB();
-        subPlanMode(hz);
         statusBar()->showMessage(QString("VFO B -> %1 MHz%2")
                                      .arg(hz / 1e6, 0, 'f', 6)
                                      .arg(txVfo_ == 'B' ? "  (TX)" : ""));
@@ -3532,45 +3490,26 @@ MainWindow::MainWindow(QWidget* parent)
         filterDirty_ = false;
         radio_->setPbtHz(Rx::Main, 0);
         rigPbtHz_ = 0;
-        if (rxTarget_ == Rx::Main) panel_->showPbt(0);
+        panel_->showPbt(0);
         sinceFilterEdit_.invalidate();              // explicit action: refresh now
         refreshPassbandOverlay();
         statusBar()->showMessage("PBT -> 0");
     };
+    connect(panel_, &ControlPanel::pbtZeroRequested, this, zeroPbt);
+    connect(pan_, &PanadapterWidget::pbtZeroRequested, this, zeroPbt);
     // Same detent snap for VFO B (double-click a B filter edge): the sub
     // PBT drifts just like the main's when working its filter edges.
-    const auto zeroSubPbt = [this] {
+    connect(pan_, &PanadapterWidget::vfoBPbtZeroRequested, this, [this] {
         sfTx_->stop();                              // drop any stale pending PBT
         subFilterDirty_ = false;
         radio_->setPbtHz(Rx::Sub, 0);
         subPbtHz_ = 0;
-        if (rxTarget_ == Rx::Sub) panel_->showPbt(0);
         sinceSubFilterEdit_.invalidate();           // explicit action: redraw now
         pushVfoB();
         statusBar()->showMessage("VFO B PBT -> 0");
-    };
-    // The sidebar's PBT 0 follows the MAIN | SUB toggle; the passband
-    // double-clicks say which VFO themselves.
-    connect(panel_, &ControlPanel::pbtZeroRequested, this,
-            [this, zeroPbt, zeroSubPbt] {
-                if (rxTarget_ == Rx::Sub) zeroSubPbt(); else zeroPbt();
-            });
-    connect(pan_, &PanadapterWidget::pbtZeroRequested, this, zeroPbt);
-    connect(pan_, &PanadapterWidget::vfoBPbtZeroRequested, this, zeroSubPbt);
-    // Sidebar PBT slider: deliberate shifts (already coalesced in the panel),
-    // to whichever receiver the MAIN | SUB toggle names.
+    });
+    // Sidebar PBT slider: deliberate shifts (already coalesced in the panel).
     connect(panel_, &ControlPanel::pbtChanged, this, [this](int hz) {
-        if (rxTarget_ == Rx::Sub) {
-            sfTx_->stop();
-            subFilterDirty_ = false;
-            radio_->setPbtHz(Rx::Sub, hz);
-            subPbtHz_ = hz;
-            sinceSubFilterEdit_.restart();          // guard the poll echo
-            pushVfoB();
-            statusBar()->showMessage(QString("VFO B PBT -> %1%2 Hz")
-                                         .arg(hz > 0 ? "+" : "").arg(hz));
-            return;
-        }
         radio_->setPbtHz(Rx::Main, hz);
         rigPbtHz_ = hz;
         sinceFilterEdit_.invalidate();              // explicit action: redraw now
@@ -4647,5 +4586,4 @@ void ttc::MainWindow::showRxControls(Rx rx) {
     if (c.nr >= 0)     panel_->showNr(c.nr);
     if (c.nb >= 0)     panel_->showNb(c.nb);
     if (c.an >= 0)     panel_->showAutoNotch(c.an);
-    panel_->showPbt(rx == Rx::Main ? rigPbtHz_ : subPbtHz_);
 }

@@ -176,8 +176,8 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     auto* agcCol = new QVBoxLayout(agcBox);
     agcCol->setContentsMargins(0, 4, 0, 0);
     agcCol->setSpacing(4);
-    // MAIN | SUB: which receiver the AGC .. auto-notch controls (PBT too)
-    // talk to.
+    // MAIN | SUB: which receiver the AGC .. auto-notch controls talk to.
+    // PBT stays the main's (the radio's filter tracking slaves the sub).
     // (The sub has its own AGC, gain, preamp, NR/NB/auto-notch — live-probed
     // 2026-12-05; hardware NB and the notch marker stay on the main.)
     rxRow_ = new QWidget;
@@ -187,7 +187,7 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     rxMainBtn_ = makeButton("MAIN");
     rxSubBtn_  = makeButton("SUB");
     rxMainBtn_->setChecked(true);
-    rxMainBtn_->setToolTip("AGC, gain, preamp, PBT, NR/NB/auto notch drive the main receiver");
+    rxMainBtn_->setToolTip("AGC, gain, preamp, NR/NB/auto notch drive the main receiver");
     rxSubBtn_->setToolTip("... or the sub receiver (VFO B)");
     rxLay->addWidget(rxMainBtn_);
     rxLay->addWidget(rxSubBtn_);
@@ -312,6 +312,7 @@ ControlPanel::ControlPanel(QWidget* parent) : QWidget(parent) {
     // does the same by mouse), plus the quick re-center: "PBT 0" snaps back to
     // the detent (bandwidth kept). Also on double-click of a passband edge.
     auto* pbtBox = makeGroup("PBT");
+    pbtBox_ = pbtBox;
     auto* pbtCol = new QVBoxLayout(pbtBox);
     pbtCol->setContentsMargins(0, 4, 0, 0);
     pbtCol->setSpacing(4);
@@ -501,6 +502,11 @@ void ControlPanel::showRxTarget(bool sub) {
     }
     // Hardware NB answers as the main's on the sub, and the notch / SAF
     // marker lives on the main's passband: grey them while SUB is selected.
+    // PBT too: it always drives the main (filters are the radio's tracking).
+    if (pbtBox_) {
+        pbtBox_->setEnabled(!sub);
+        pbtBox_->setToolTip(sub ? QStringLiteral("Main receiver only") : QString());
+    }
     const bool on = !sub && !reduced_;
     for (QWidget* w : {static_cast<QWidget*>(hwNbBtn_), static_cast<QWidget*>(notchBtn_),
                        static_cast<QWidget*>(safBtn_), static_cast<QWidget*>(notchVal_)}) {

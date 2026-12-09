@@ -560,18 +560,6 @@ private:
     // parsing as LSB got adopted and band-stamped onto CW registers
     // (live-observed on 20 m — every recall then flipped the radio to LSB).
     Mode pendingPolledMode_ = Mode::USB;
-    // Mode tracking is OFF in the radio (operator, 2026-12-05): the sub keeps
-    // its own mode and neither receiver swaps filters on a mode change, so
-    // the console does both. Per receiver: a mode report seen yet, when the
-    // mode last changed (filter learning holds off 3 s after), and the sub's
-    // poll debounce (same two-reports rule as the main's).
-    bool modeKnown_[2] = {false, false};
-    QElapsedTimer sinceModeChange_[2];
-    Mode pendingSubPolledMode_ = Mode::USB;
-    void setSubMode(Mode m);                  // *RSM + display + filter recall
-    void subPlanMode(uint64_t hz);            // VFO B tunes follow the band plan
-    void recallModeBw(Rx rx, Mode m);         // remembered width for that mode
-    void learnModeBw(Rx rx, Mode m, int bw);  // the width in use, per mode
     int  rigBwHz_  = 2400;
     int  rigPbtHz_ = 0;
 

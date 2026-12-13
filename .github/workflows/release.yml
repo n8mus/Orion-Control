@@ -86,7 +86,15 @@ jobs:
       # the AppImage step copies them in by hand (linuxdeploy can't see
       # them). The operator's rule (2026-11-03): the release matches the
       # desk build in everything.
-      - name: Build whisper.cpp (Copy Assist)
+      - name: Cache whisper.cpp
+        id: whisper-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/whisper-cache
+          key: whisper-v1.9.5-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - name: Build whisper.cpp (Copy Assist, cache miss only)
+        if: steps.whisper-cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 -b v1.9.5 https://github.com/ggml-org/whisper.cpp /tmp/whisper
           cmake -S /tmp/whisper -B /tmp/whisper/build -DCMAKE_BUILD_TYPE=Release \
@@ -95,7 +103,13 @@ jobs:
             -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF \
             -DWHISPER_BUILD_SERVER=OFF -DCMAKE_INSTALL_PREFIX=/usr/local
           cmake --build /tmp/whisper/build -j"$(nproc)"
-          sudo cmake --install /tmp/whisper/build
+          DESTDIR="$HOME/whisper-stage" cmake --install /tmp/whisper/build
+          mkdir -p "$HOME/whisper-cache"
+          tar -C "$HOME/whisper-stage" -czf "$HOME/whisper-cache/whisper.tgz" .
+
+      - name: Install whisper.cpp
+        run: |
+          sudo tar -C / -xzf "$HOME/whisper-cache/whisper.tgz"
           sudo ldconfig
           # ggml installs the dlopen-only CPU variants into the BIN dir, not lib
           # (that is upstream's install rule for GGML_BACKEND_DL; live-found 2026-11-03).
@@ -104,10 +118,19 @@ jobs:
 
       # voacapl: the real VOACAP engine for the propagation overlay.
       # Public-domain core (NTIA/ITS) — bundling is legal and deliberate.
-      - name: Build voacapl (bundled propagation engine)
+      - name: Cache voacapl
+        id: voa-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/voa-cache
+          key: voacapl-c12a98b-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - name: Build voacapl (bundled propagation engine, cache miss only)
+        if: steps.voa-cache.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 https://github.com/jawatson/voacapl /tmp/voacapl
+          git clone https://github.com/jawatson/voacapl /tmp/voacapl
           cd /tmp/voacapl
+          git checkout c12a98b348c39f36f2659b8b3aa97b86284c8a1d
           automake --add-missing || true
           autoreconf || true
           ./configure --prefix=/tmp/voa
@@ -115,6 +138,20 @@ jobs:
           make install
           HOME=/tmp/voahome /tmp/voa/bin/makeitshfbc
           test -d /tmp/voahome/itshfbc/run
+          mkdir -p "$HOME/voa-cache"
+          tar -C /tmp -czf "$HOME/voa-cache/voa.tgz" voa voahome
+
+      - name: Restore voacapl
+        run: tar -C /tmp -xzf "$HOME/voa-cache/voa.tgz"
+
+      # Every file the job downloads (SDRplay API installer, AppImage
+      # tools) lives in this one cache and is fetched only when absent.
+      # Never replaced by an upstream "continuous" update on its own.
+      - name: Cache downloaded tools
+        uses: actions/cache@v4
+        with:
+          path: ~/ttc-dl
+          key: ttc-dl-v1
 
       # SDRplay API: extract the makeself installer without running it, then
       # place headers + the .so so cmake can link against it. The .so itself
@@ -127,8 +164,12 @@ jobs:
           # new install.sh ships no API at all). Vendor URL first in case it
           # returns, else the Internet Archive's snapshot of the exact bytes
           # this job used while the URL lived (id_ = original payload).
-          curl -fSL "https://www.sdrplay.com/software/SDRplay_RSP_API-Linux-${VER}.run" -o sdr.run \
-            || curl -fSL "https://web.archive.org/web/20260805142854id_/https://www.sdrplay.com/software/SDRplay_RSP_API-Linux-${VER}.run" -o sdr.run
+          mkdir -p "$HOME/ttc-dl"
+          if [ ! -s "$HOME/ttc-dl/sdr.run" ]; then
+            curl -fSL "https://www.sdrplay.com/software/SDRplay_RSP_API-Linux-${VER}.run" -o "$HOME/ttc-dl/sdr.run" \
+              || curl -fSL "https://web.archive.org/web/20260805142854id_/https://www.sdrplay.com/software/SDRplay_RSP_API-Linux-${VER}.run" -o "$HOME/ttc-dl/sdr.run"
+          fi
+          cp "$HOME/ttc-dl/sdr.run" sdr.run
           sh sdr.run --noexec --target sdr_api || sh sdr.run --tar xf || true
           sudo mkdir -p /usr/local/include /usr/local/lib
           sudo cp $(find sdr_api -name '*.h') /usr/local/include/ 2>/dev/null || true
@@ -144,6 +185,16 @@ jobs:
           sudo ln -sf "/usr/local/lib/$B" /usr/local/lib/libsdrplay_api.so.3
           sudo ln -sf /usr/local/lib/libsdrplay_api.so.3 /usr/local/lib/libsdrplay_api.so
           sudo ldconfig
+
+      # rade_c, Opus and the WDSP NR3 models are downloaded by cmake into
+      # build/; keep them so a configure never goes online once it worked.
+      - name: Cache cmake downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/_deps
+            build/third_party
+          key: cmake-dl-${{ hashFiles('third_party/rade/CMakeLists.txt', 'third_party/wdsp/CMakeLists.txt') }}
 
       - name: Configure + build (with SDRplay)
         run: |
@@ -178,8 +229,11 @@ jobs:
 
       - name: Build AppImage (exclude proprietary SDRplay lib)
         run: |
-          curl -fSL -o linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          curl -fSL -o linuxdeploy-plugin-qt https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          mkdir -p "$HOME/ttc-dl"
+          [ -s "$HOME/ttc-dl/linuxdeploy" ] || curl -fSL -o "$HOME/ttc-dl/linuxdeploy" https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          [ -s "$HOME/ttc-dl/linuxdeploy-plugin-qt" ] || curl -fSL -o "$HOME/ttc-dl/linuxdeploy-plugin-qt" https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          [ -s "$HOME/ttc-dl/appimagetool" ] || curl -fSL -o "$HOME/ttc-dl/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          cp "$HOME/ttc-dl/linuxdeploy" "$HOME/ttc-dl/linuxdeploy-plugin-qt" "$HOME/ttc-dl/appimagetool" .
           chmod +x linuxdeploy linuxdeploy-plugin-qt
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           # Qt's TLS backend plugin is NOT deployed by default — without it
@@ -219,7 +273,6 @@ jobs:
           cp /usr/local/bin/libggml-cpu-*.so AppDir/usr/lib/
           cp /usr/local/bin/libggml-cpu-*.so AppDir/usr/bin/
           ls AppDir/usr/lib/libggml-cpu-*.so | wc -l
-          curl -fSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           rm -f "$OUTPUT"
           ARCH=x86_64 ./appimagetool AppDir "$OUTPUT"

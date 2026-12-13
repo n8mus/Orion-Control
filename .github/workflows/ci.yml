@@ -50,6 +50,14 @@ jobs:
           sudo tar -C / -xzf "$HOME/rnnoise-cache/rnnoise.tgz"
           sudo ldconfig
 
+      - name: Cache cmake downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/_deps
+            build/third_party
+          key: ci-cmake-dl-${{ hashFiles('third_party/rade/CMakeLists.txt', 'third_party/wdsp/CMakeLists.txt') }}
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 

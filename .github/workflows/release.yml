@@ -50,11 +50,33 @@ jobs:
           modules: 'qtserialport qtwebsockets qtshadertools'
           cache: true
 
-      - name: Build rnnoise from source
+      # RNNoise v0.2 (the desk build's version), pinned and cached: the
+      # model download in autogen.sh hits media.xiph.org, which once hung
+      # CI for 15 min. Built once into a tarball, then restored from the
+      # Actions cache; only a cache miss touches the network.
+      - name: Cache rnnoise
+        id: rnnoise-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/rnnoise-cache
+          key: rnnoise-v0.2-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Build rnnoise (cache miss only)
+        if: steps.rnnoise-cache.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 https://gitlab.xiph.org/xiph/rnnoise.git /tmp/rnnoise || git clone --depth 1 https://github.com/xiph/rnnoise.git /tmp/rnnoise
-          cd /tmp/rnnoise && ./autogen.sh && ./configure --prefix=/usr/local
-          make -j"$(nproc)" && sudo make install && sudo ldconfig
+          git clone --depth 1 -b v0.2 https://github.com/xiph/rnnoise.git /tmp/rnnoise || git clone --depth 1 -b v0.2 https://gitlab.xiph.org/xiph/rnnoise.git /tmp/rnnoise
+          cd /tmp/rnnoise
+          ./autogen.sh
+          ./configure --prefix=/usr/local
+          make -j"$(nproc)"
+          make install DESTDIR="$HOME/rnnoise-stage"
+          mkdir -p "$HOME/rnnoise-cache"
+          tar -C "$HOME/rnnoise-stage" -czf "$HOME/rnnoise-cache/rnnoise.tgz" .
+
+      - name: Install rnnoise
+        run: |
+          sudo tar -C / -xzf "$HOME/rnnoise-cache/rnnoise.tgz"
+          sudo ldconfig
 
       # whisper.cpp for Copy Assist — the desk build has Arch's whisper-cpp
       # 1.9.5, so the release gets the same version, built the way Arch

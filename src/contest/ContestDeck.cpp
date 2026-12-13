@@ -1228,7 +1228,14 @@ bool ContestDeck::rttyContest() const {
 }
 
 bool ContestDeck::keyedContest() const {
-    return def_ && (def_->modeCategory == QLatin1String("CW") || rttyContest());
+    if (!def_) return false;
+    // Mixed-mode contests (ARRL 10 m...) follow the rig: CW keys through the
+    // keyer (Enter = ESM, Space is a text key), SSB is the phone deck.
+    // Always "phone" here meant ESM never keyed and Space threw MOX on a
+    // CW run in ARRL 10 (operator, 2026-12-13: "ESM not working").
+    if (def_->modeCategory == QLatin1String("MIXED"))
+        return rigMode_ != QLatin1String("SSB");
+    return def_->modeCategory == QLatin1String("CW") || rttyContest();
 }
 
 QString ContestDeck::modeNow() const {

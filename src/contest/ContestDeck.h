@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWidget>
 #include <functional>
+#include "ui/TuningBar.h"
 
 #include "contest/ContestDb.h"
 #include "contest/ContestEngine.h"
@@ -122,6 +123,7 @@ public slots:
     // the CW pitch; the 0-BEAT button beside them.
     void setRxWpm(int wpm);
     void setRxPitch(double hz);             // < 0 = no tone
+    void setTuning(const ttc::TuningModel::Reading& r);   // the 0-beat bar
     void appendSubRead(const QString& text); // VFO B's reader (SO2V strip)
     // Spot click / arrow landing / Space grab. hz anchors the call at
     // the frequency it lives on (QSY-abandon detection); 0 = the dial.
@@ -284,7 +286,8 @@ private:
     QTimer* rxTimer_ = nullptr;          // the 500 ms tone presenter
     QList<double> rxPitches_;            // last ~1.2 s of measurements
     int rxWpm_ = 0;
-    double rxPitch_ = -1.0;              // what is shown
+    double rxPitch_ = -1.0;
+    ttc::TuningBar* tuneBar_ = nullptr;              // what is shown
     QWidget* scpRow_ = nullptr;
     QLabel* title_ = nullptr;
     QLabel* score_ = nullptr;

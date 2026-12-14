@@ -105,6 +105,7 @@ senders and weak-signal cases are the hard set.
 | `wktest` | WinKeyer wire format against a pty it drives itself — every timing command asserted against the K1EL WK3 manual's own worked examples, plus range clamping. Never touches `/dev/cwkeyer` | — |
 | `dsstest` | AetherSDR's own DssRenderer test (`tests/dsstest.cpp` = their dss_renderer_test): frequency frames, reprojection, overhang coverage, history | — |
 | `rttytest` | the RTTY core (`src/rtty`): ITA2 round trip, modulator -> demodulator loopback at 45.45/50/75 Bd and swept SNR (AWGN in 3 kHz: 100% to -3 dB, ~95% at -6), reversed tones, the IQ feed (mark +85 Hz about the channel), the AFC pulling in +80 / -180 Hz (and a no-AFC control that must lose), mismatched sense reads garbage, 30 s dead channel prints nothing, and the off-air IK3ORD capture when present (`--quick` skips the sub-zero rows) | — |
+| `tuningtest` | the 0-beat tune bar's model (`ui/TuningModel`, AetherSDR #1494 port, GPL-3) on synthetic keyed tones: CW centred / off high / off low, CWL mirrored, noise-only = no signal; RTTY two tones LSB/USB centred, +40 Hz off, USB mirrors LSB | — |
 | `nrtest` | noise-reduction ruler: keyed 550 Hz tone at swept SNR through {none, RNNoise, SpectralNr} into the audio-path decoder. Verdict 2026-07-16: RNNoise perfect to -6 dB; our SpectralNr lost and stays test-only | — |
 
 **Classic layout guard** (`tests/classic_guard.sh`, the Panel-layout work's
@@ -300,6 +301,7 @@ QRN spike gate, measured on a live lightning night's own capture.
   menu readout stays 24 rows (busy ones first, "N of M busy"). A full
   64-channel bank measured 11 % of real time — top's ~35 % per skimmer
   thread is OpenMP spin-wait, not work.
+- **0-beat tune bar** (2026-12-14, `ui/TuningBar` + `ui/TuningModel` + `dsp/TuningEstimator`, ported from AetherSDR #1494 via the Orion fork): visual only, never tunes. Reads the SignaLink audio through `AudioCwSource::setTuneTap` (its own tap, apart from RTTY's raw tap); a 500 ms timer in `ensureTuneModel()` feeds mode / `cw/pitchHz` / `rigBwHz_` / TX. CW: one scale, search + noise inside pitch +/- min(150, bw/2). RTTY (`setRtty`): two tones named by RF, centred only when both are. Bars sit left of the WPM/Hz readout in the CW deck, contest deck and CW window, and beside the mark/space meter in the RTTY deck.
 - **RTTY skimmer** (SKIM ▾ → Skim RTTY, `skim/rtty`, OFF by default,
   `src/rtty/RttySkimmer`, 2026-11-13): independent of the CW bank and of
   the RTTY deck. The band's RTTY window (`rttySegment`, by the dial's

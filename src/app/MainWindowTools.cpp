@@ -468,6 +468,11 @@ void MainWindow::toggleContestMode(bool on) {
             if (audioSrc_)
                 connect(audioSrc_, &AudioCwSource::pitchMeasured,
                         contestDeck_, &ContestDeck::setRxPitch);
+            if (tuneModel_) {
+                connect(tuneModel_, &TuningModel::readingChanged, contestDeck_,
+                        [this] { contestDeck_->setTuning(tuneModel_->reading()); });
+                contestDeck_->setTuning(tuneModel_->reading());
+            }
             connect(contestDeck_, &ContestDeck::zeroBeatRequested, this,
                     [this] { zeroBeat(); });
             // RTTY contests: the deck keys through the console's own RTTY
@@ -990,6 +995,33 @@ void MainWindow::sendCqrLookup(const QString& call, const QString& park,
 // button so the contest window can key through the console while the
 // CW window stays closed. The external-logger era silently no-op'd
 // every F-key whenever this window wasn't up; that trap ends here.
+// The 0-beat bar (AetherSDR #1494): reads the SignaLink's audio through the
+// capture's own tune tap, judges the tone against cw/pitchHz inside the
+// radio's filter. Visual only; hidden outside CW or with the capture off.
+void MainWindow::ensureTuneModel() {
+    if (tuneModel_ || !audioSrc_) return;
+    tuneModel_ = new TuningModel(this);
+    audioSrc_->setTuneTap(
+        [this](const float* s, int n) { tuneModel_->feed(s, n); });
+    if (cwWin_)
+        connect(tuneModel_, &TuningModel::readingChanged, cwWin_,
+                [this] { cwWin_->setTuning(tuneModel_->reading()); });
+    auto* ctx = new QTimer(tuneModel_);
+    ctx->setInterval(500);
+    connect(ctx, &QTimer::timeout, tuneModel_, [this] {
+        const bool cw = (rigMode_ == Mode::CWU || rigMode_ == Mode::CWL)
+                        && audioSrc_ && audioSrc_->running();
+        const bool rt = rttyMode_ && rtty_ && audioSrc_ && audioSrc_->running();
+        tuneModel_->setRtty(rt, rtty_ ? rtty_->markHz() : 0,
+                            rtty_ ? rtty_->settings().shiftHz : 0,
+                            rtty_ && rtty_->sidebandUsb());
+        tuneModel_->setCw(cw, QSettings().value("cw/pitchHz", 550).toInt(),
+                          rigBwHz_, rigMode_ == Mode::CWL ? -1 : 1);
+        tuneModel_->setTransmitting(radioTx_);
+    });
+    ctx->start();
+}
+
 void MainWindow::ensureCwWindow() {
     if (cwWin_) return;
     cwWin_ = new CwWindow(radio_, this);
@@ -1035,6 +1067,7 @@ void MainWindow::ensureCwWindow() {
         audioDec_ = new CwDecoder(48000.0, double(pitch), this);
         audioSrc_ = new AudioCwSource(audioDec_, this);
         audioSrc_->setTargetPitch(pitch);   // never notch the target
+        ensureTuneModel();
         connect(audioDec_, &CwDecoder::textDecoded,
                 cwWin_, &CwWindow::appendRx, Qt::QueuedConnection);
         connect(audioDec_, &CwDecoder::wpmEstimated,
@@ -1731,6 +1764,11 @@ void MainWindow::toggleCwDeck(bool on) {
             if (audioSrc_)
                 connect(audioSrc_, &AudioCwSource::pitchMeasured,
                         cwDeck_, &CwDeck::setRxPitch);
+            if (tuneModel_) {
+                connect(tuneModel_, &TuningModel::readingChanged, cwDeck_,
+                        [this] { cwDeck_->setTuning(tuneModel_->reading()); });
+                cwDeck_->setTuning(tuneModel_->reading());
+            }
             wireRigCwDeck();
             auto* feed = new QTimer(cwDeck_);
             feed->setInterval(1000);

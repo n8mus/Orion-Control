@@ -172,6 +172,8 @@ void RttyDeck::buildUi() {
         tune_ = new RttyTuneWidget(this);
         tune_->setFixedWidth(64);
         rrow->addWidget(tune_);
+        tuneBar_ = new ttc::TuningBar(this);
+        rrow->addWidget(tuneBar_);
         box->addLayout(rrow, 1);
         lay->addWidget(readPane_, 3);
         addPopout("read", "RTTY READ", readPane_, trow, [this](QWidget* w) {

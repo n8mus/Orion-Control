@@ -191,6 +191,9 @@ add_executable(tentec-console
   src/dsp/ClientFinalLimiter.cpp src/dsp/ClientFinalLimiter.h
   src/ui/VoiceEqDialog.cpp      src/ui/VoiceEqDialog.h
   src/dsp/Fft.cpp               src/dsp/Fft.h
+  src/dsp/TuningEstimator.cpp   src/dsp/TuningEstimator.h
+  src/ui/TuningModel.cpp        src/ui/TuningModel.h
+  src/ui/TuningBar.cpp          src/ui/TuningBar.h
   src/dsp/TraceShaping.cpp      src/dsp/TraceShaping.h
   src/dsp/SpectrumComputer.cpp  src/dsp/SpectrumComputer.h
   src/sdr/SdrSource.h
@@ -652,3 +655,10 @@ if(BUILD_SDRPLAY)
 else()
   message(STATUS "SDRplay RSP source: disabled (-DBUILD_SDRPLAY=ON to enable)")
 endif()
+
+# 0-beat tune bar model on synthetic keyed tones (AetherSDR #1494 port).
+add_executable(tuningtest EXCLUDE_FROM_ALL
+  tests/tuningtest.cpp src/ui/TuningModel.cpp src/dsp/TuningEstimator.cpp
+  src/dsp/Fft.cpp)
+target_include_directories(tuningtest PRIVATE src)
+target_link_libraries(tuningtest PRIVATE Qt6::Core)

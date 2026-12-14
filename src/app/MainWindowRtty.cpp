@@ -120,6 +120,12 @@ void MainWindow::toggleRttyDeck(bool on) {
             ensureRtty();
             rttyDeck_ = new RttyDeck(rtty_, &logbook_, &cty_, &rotor_, qrz_, this);
             rttyDeck_->setContext(qsoContext());
+            ensureTuneModel();
+            if (tuneModel_) {
+                connect(tuneModel_, &TuningModel::readingChanged, rttyDeck_,
+                        [this] { rttyDeck_->setTuning(tuneModel_->reading()); });
+                rttyDeck_->setTuning(tuneModel_->reading());
+            }
             layout_->placeUnderPan(rttyDeck_);
             connect(rtty_, &RttyEngine::textDecoded, rttyDeck_, &RttyDeck::appendRead);
             connect(rttyDeck_, &RttyDeck::logRequested, this, [this] { logFromContext(); });

@@ -450,6 +450,8 @@ void ContestDeck::buildUi() {
         rxInfo_->setStyleSheet("color:#6aa5d8; font-size:11px;");
         rxInfo_->setFixedWidth(
             rxInfo_->fontMetrics().horizontalAdvance("88 WPM · 8888 Hz") + 12);
+        tuneBar_ = new ttc::TuningBar(this);
+        scoreRow->addWidget(tuneBar_);
         scoreRow->addWidget(rxInfo_);
         zbBtn_ = new QPushButton("0-BEAT", this);
         zbBtn_->setFocusPolicy(Qt::NoFocus);
@@ -1354,6 +1356,10 @@ void ContestDeck::setRxWpm(int wpm) {
     rxInfo_->setText((rxWpm_ > 0 ? QString("%1 WPM").arg(rxWpm_)
                                  : QStringLiteral("— WPM"))
                      + "&nbsp;·&nbsp;" + hz);
+}
+
+void ContestDeck::setTuning(const ttc::TuningModel::Reading& r) {
+    if (tuneBar_) tuneBar_->setReading(r);
 }
 
 void ContestDeck::setRxPitch(double hz) {

@@ -45,6 +45,7 @@ class QVBoxLayout;
 #include <QHash>
 #include <QPointer>
 #include "cw/CwWindow.h"
+#include "ui/TuningModel.h"
 namespace ttc { class CwDecoder; class SkimmerEngine; class FldigiClient;
                 class RttySkimmer;
                 class AudioCwSource;
@@ -709,6 +710,8 @@ private:
     char so2vPrevRoute_[3] = {0, 0, 0};        // routing to restore on SO2V off
     CwDecoder* audioDec_ = nullptr;            // radio-audio CW reader (lazy)
     AudioCwSource* audioSrc_ = nullptr;        // SignaLink capture for it
+    TuningModel* tuneModel_ = nullptr;         // the 0-beat bar's brain (radio audio)
+    void ensureTuneModel();
     QPushButton* cwAudioWarn_ = nullptr;           // status bar: RADIO ear on the wrong device
     bool rxWanted_ = false;                    // CW window wants decode
     bool rxRadio_ = false;                     // source: radio audio vs SDR

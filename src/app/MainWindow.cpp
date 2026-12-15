@@ -2403,6 +2403,10 @@ MainWindow::MainWindow(QWidget* parent)
         layout_->placeSideBox("meter", "METER", "METER", meterBox_);
     }
 #endif
+    // FILTER (2026-12-15): the radio's own width presets, width only — never
+    // PBT, never remembered per mode (see ui/FilterBox.h).
+    filterBox_ = new FilterBox(this);
+    layout_->placeSideBox("filter", "FILTER", "FILTER", filterBox_);
     layout_->placeSideBox("audio", "AUDIO", "AUDIO", audioPanel_, /*tail=*/true);
     layout_->placeMain(pan_, txBar_, panel_);
     setCentralWidget(layout_->central());
@@ -3496,6 +3500,33 @@ MainWindow::MainWindow(QWidget* parent)
         statusBar()->showMessage("PBT -> 0");
     };
     connect(panel_, &ControlPanel::pbtZeroRequested, this, zeroPbt);
+    connect(filterBox_, &FilterBox::pbtZeroRequested, this, zeroPbt);
+    connect(filterBox_, &FilterBox::widthRequested, this, [this](int bw) {
+        radio_->setBandwidthHz(rxTarget_, bw);
+        if (rxTarget_ == Rx::Sub) {
+            subBwHz_ = bw;                          // optimistic; poll confirms
+            sinceSubFilterEdit_.restart();
+            pushVfoB();
+        } else {
+            rigBwHz_ = bw;
+            rigctld_.cacheBandwidth(bw);
+            sinceFilterEdit_.invalidate();          // a drag's hold-off must not
+            refreshPassbandOverlay();               // swallow this repaint
+            if (bandStamp_) bandStamp_->start();
+        }
+        statusBar()->showMessage(QString("filter -> %1 Hz").arg(bw), 3000);
+    });
+    // The box mirrors the radio at 2 Hz; the modes that save and restore the
+    // width on exit (RTTY, FreeDV, SAM) own it while they are on.
+    auto* filterTick = new QTimer(this);
+    filterTick->setInterval(500);
+    connect(filterTick, &QTimer::timeout, this, [this] {
+        const bool sub = rxTarget_ == Rx::Sub;
+        filterBox_->setLocked(rttyMode_ || fdvMode_ || samActive_,
+                              rttyMode_ ? "RTTY" : fdvMode_ ? "FreeDV" : "SAM");
+        filterBox_->showState(rigMode_, sub ? subBwHz_ : rigBwHz_, sub);
+    });
+    filterTick->start();
     connect(pan_, &PanadapterWidget::pbtZeroRequested, this, zeroPbt);
     // Same detent snap for VFO B (double-click a B filter edge): the sub
     // PBT drifts just like the main's when working its filter edges.

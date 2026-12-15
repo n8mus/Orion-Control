@@ -128,7 +128,7 @@ machinery: one fixed 300 px width, a button grid, a scrolling column of
 `ui/containers` boxes, drag-to-rearrange, saved order). ClassicLayout:
 "▲ BUTTONS" folds the grid (`classic/side/buttonsOpen`); the grid holds
 DISPLAY/SPOTS/AUDIO/SDR + the tools (moved there in `finish()`, old order)
-then the box toggles; boxes ROSE, TUNER, SOLAR, METER, BAND, MODE, RECEIVE
+then the box toggles; boxes ROSE, TUNER, SOLAR, METER, FILTER, BAND, MODE, RECEIVE
 (`classic/side/*`, separate from Panel's `panel/*`); the clock pinned at
 the sidebar foot; the TX bar along the whole window bottom. The top deck
 lost its menu corner and the "routing dead-center over the pan" rule.
@@ -153,6 +153,17 @@ SmartMTR included, click to cycle. The top-deck MeterHost of 2026-10-17
 (face bar, fixed 266 px by the arc's height) was reverted 2026-10-20: it
 cost 63 px of layout-min height and the operator wants that back for the
 pan. AetherSDR's faces are the sidebar box's job now.
+
+**FILTER box** (2026-12-15, `ui/FilterBox`): the receive filter's WIDTH as
+per-mode preset buttons (SSB 1.8-3K, CW 250/500/1K/1.8K, AM 3/4.5/6/9K
+indicated, FM 6K — AetherSDR's Orion backend lists, AM halved to our
+indicated units) plus CENTER (PBT 0), after AetherSDR's Orion filter row but
+stand-alone. Width ONLY: never PBT (the nominal low-cut isn't CAT-readable)
+and no per-mode memory (pulled 2026-12-09). Follows MAIN | SUB (`rxTarget_`);
+greyed while RTTY / FreeDV / SAM own the width. A click clears
+`sinceFilterEdit_` or the drag hold-off swallows the overlay repaint. The
+button is named CENTER, not "PBT 0": the classic guard script clicks the
+first "PBT 0" it finds. Guard screenshots differ by design (new button/box).
 
 **Panel layout** (opt-in, Setup → Window → Layout, `ui/layout=panel`,
 `TTC_LAYOUT=panel` in tests; applies on restart): `app/PanelLayout` answers

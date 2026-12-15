@@ -64,6 +64,7 @@ namespace ttc { class CwDecoder; class SkimmerEngine; class FldigiClient;
 #include "ui/ZoomBlock.h"
 #include "ui/RoutingPanel.h"
 #include "ui/AudioPanel.h"
+#include "ui/FilterBox.h"
 #include "ui/TxBar.h"
 #include "audio/ClipDeck.h"
 #include "radio/TenTecOmni7.h"
@@ -332,6 +333,7 @@ private:
     FrequencyDisplay* freqDisp_  = nullptr;   // VFO A (main RX, the panadapter dial)
     FrequencyDisplay* freqDispB_ = nullptr;   // VFO B (sub RX), display + direct set
     RoutingPanel*     routing_   = nullptr;   // VFO/antenna matrix + A/B transfers
+    FilterBox*        filterBox_ = nullptr;   // FILTER sidebar box (width presets)
     AudioPanel*       audioPanel_ = nullptr;  // output-routing popup
     // Per-VFO volume + mute, living under the frequency readouts — the
     // widgets are owned by the VFO blocks (ui/VfoBlock).
